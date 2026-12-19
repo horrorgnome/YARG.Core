@@ -112,7 +112,12 @@ namespace YARG.Core.Engine
             Codas = GetCodaSections();
             EngineStats.MaxSoloBonusPoints = CalculateTotalSoloBonus();
 
-            StarScoreThresholds = PopulateStarScoreThresholds(engineParameters.StarMultiplierThresholds, engineParameters.SoloBonusStarMultiplierThresholds, BaseScore, EngineStats.MaxSoloBonusPoints);
+            // Classic Guitar Hero games measure star cutoffs against the score
+            // of every note at a 1x multiplier, instead of a full combo's score.
+            int starBaseScore = engineParameters.StarThresholdBasis == StarThresholdBasis.UnmultipliedScore
+                ? BaseNoteScore
+                : BaseScore;
+            StarScoreThresholds = PopulateStarScoreThresholds(engineParameters.StarMultiplierThresholds, engineParameters.SoloBonusStarMultiplierThresholds, starBaseScore, EngineStats.MaxSoloBonusPoints);
         }
 
         public static int[] PopulateStarScoreThresholds(float[] multiplierThresholds, float[] soloBonusMultiplierThresholds, int baseScore, int soloScore)
