@@ -55,6 +55,8 @@ namespace YARG.Core.Engine.Vocals
         /// </summary>
         public uint LastSingTick { get; protected set; }
 
+        protected bool SchedulePhraseEnds { get; set; }
+
         protected VocalsEngine(InstrumentDifficulty<VocalNote> chart, SyncTrack syncTrack,
             VocalsEngineParameters engineParameters, bool isBot)
             : base(chart, syncTrack, engineParameters, false, isBot)
@@ -85,32 +87,35 @@ namespace YARG.Core.Engine.Vocals
         public void BuildCountdownsFromSelectedPart()
         {
             // Vocals selected, build countdowns from solo vocals line only
-            GetWaitCountdowns(Notes);
+            WaitCountdowns = VocalsCountdownNotes.Build(Notes, SyncTrack, Codas);
         }
 
         public void BuildCountdownsFromAllParts(List<VocalsPart> allParts)
         {
-            // Get notes from all available vocals parts
-            var allNotes = new List<VocalNote>();
-
-            for (int p = 0; p < allParts.Count; p++)
-            {
-                allNotes.AddRange(allParts[p].CloneAsInstrumentDifficulty().Notes);
-            }
-
-            if (allParts.Count > 1)
-            {
-                // Sort combined list by Note time
-                allNotes.Sort((a, b) => (int) (a.Tick - b.Tick));
-            }
-
-            GetWaitCountdowns(allNotes);
+            WaitCountdowns = VocalsCountdownNotes.BuildFromParts(allParts, SyncTrack, Codas);
         }
+
+        // The first whole tick past the phrase belongs to the next phrase. Use the
+        // same instant for scheduling and scoring: TimeToTick rounds between ticks.
+        private double PhraseTransitionTime(VocalNote phrase) => phrase.TickEnd == uint.MaxValue
+            ? double.PositiveInfinity : SyncTrack.TickToTime(phrase.TickEnd + 1);
+
+        protected bool HasPhraseEnded(VocalNote phrase) => SchedulePhraseEnds
+            ? CurrentTime >= PhraseTransitionTime(phrase) : CurrentTick > phrase.TickEnd;
 
         protected override void GenerateQueuedUpdates(double nextTime)
         {
             base.GenerateQueuedUpdates(nextTime);
             var previousTime = CurrentTime;
+            if (SchedulePhraseEnds && NoteIndex < Notes.Count)
+            {
+                double transition = PhraseTransitionTime(Notes[NoteIndex]);
+                if (IsTimeBetween(transition, previousTime, nextTime))
+                {
+                    QueueUpdateTime(transition, "Vocal phrase end");
+                }
+            }
+
 
             // For bots, queue up updates every approximate vocal input frame to simulate
             // a stream of inputs. Make sure that the previous time has been properly set.
@@ -129,6 +134,11 @@ namespace YARG.Core.Engine.Vocals
 
         protected override void HitNote(VocalNote note)
         {
+            HitNote(note, null);
+        }
+
+        protected void HitNote(VocalNote note, uint? phraseTicks)
+        {
             note.SetHitState(true, false);
 
             if (note.IsPercussion)
@@ -144,24 +154,11 @@ namespace YARG.Core.Engine.Vocals
                     EngineStats.StarPowerPhrasesHit++;
                 }
 
-                if (note.IsSoloStart)
-                {
-                    StartSolo();
-                }
-
-                if (IsSoloActive)
-                {
-                    Solos[CurrentSoloIndex].NotesHit++;
-                }
-
-                if (note.IsSoloEnd)
-                {
-                    EndSolo();
-                }
+                HandleSoloNote(note);
 
                 // If there aren't any ticks in the phrase, then don't add
                 // any score or update the multiplier.
-                var ticks = GetTicksInPhrase(note);
+                var ticks = phraseTicks ?? GetTicksInPhrase(note);
                 if (ticks != 0)
                 {
                     IncrementCombo();
@@ -195,23 +192,26 @@ namespace YARG.Core.Engine.Vocals
             }
         }
 
+        /// <summary>
+        /// When false, <see cref="MissNote(VocalNote, double)"/> will not strip the
+        /// StarPower flag off the (shared) note on a miss. Coordinator sub-engines set
+        /// this so an individual mic's miss can't clear SP from notes that the
+        /// authoritative coordinator still needs to score — the sub-engines and the
+        /// coordinator share the same VocalNote objects. Standalone engines (solo,
+        /// single-mic free vocals) keep the default.
+        /// </summary>
+        protected bool StripStarPowerOnMiss { get; set; } = true;
+
         protected void MissNote(VocalNote note, double hitPercent)
         {
             note.SetMissState(true, false);
 
-            if (note.IsStarPower)
+            if (note.IsStarPower && StripStarPowerOnMiss)
             {
                 StripStarPower(note);
             }
 
-            if (note.IsSoloEnd)
-            {
-                EndSolo();
-            }
-            if (note.IsSoloStart)
-            {
-                StartSolo();
-            }
+            HandleSoloNote(note);
 
             ResetCombo();
 
@@ -281,7 +281,14 @@ namespace YARG.Core.Engine.Vocals
             return null;
         }
 
-        protected static VocalNote? GetNextPercussionNote(VocalNote phrase, uint tick)
+        // <paramref name="isResolved"/> lets a caller decide which percussion notes are
+        // already done WITHOUT relying on the note's own WasHit/WasMissed flags. The
+        // PartyVocalsCoordinatorEngine scores percussion off shared VocalNote objects, so
+        // it must not mutate hit-state (that leaks across engines — see the SP-earning
+        // bug); it tracks consumed notes locally and passes that lookup here instead.
+        // The default (null) preserves the original WasHit/WasMissed behavior for solo.
+        protected static VocalNote? GetNextPercussionNote(VocalNote phrase, uint tick,
+            Func<VocalNote, bool>? isResolved = null)
         {
             foreach (var note in phrase.ChildNotes)
             {
@@ -291,8 +298,11 @@ namespace YARG.Core.Engine.Vocals
                     continue;
                 }
 
-                // Skip hit/missed percussion notes
-                if (note.IsPercussion && (note.WasHit || note.WasMissed))
+                // Skip already-resolved (hit/missed) percussion notes
+                bool resolved = isResolved is not null
+                    ? isResolved(note)
+                    : note.WasHit || note.WasMissed;
+                if (note.IsPercussion && resolved)
                 {
                     continue;
                 }
@@ -341,20 +351,23 @@ namespace YARG.Core.Engine.Vocals
             }
         }
 
-        protected sealed override (int baseScore, int noteScore) CalculateChartScores()
+        protected sealed override (int baseScore, int noteScore) CalculateChartScores() =>
+            CalculateVocalChartScores(i => Notes[i].ChildNotes.Count > 0);
+
+        protected (int baseScore, int noteScore) CalculateVocalChartScores(Func<int, bool> hasVocalContent)
         {
             double baseScore = 0;
             double noteScore = 0;
             int combo = 0;
             int multiplier;
-            foreach (var note in Notes)
+            for (int i = 0; i < Notes.Count; i++)
             {
-                if (note.ChildNotes.Count == 0)
+                if (!hasVocalContent(i))
                 {
                     continue;
-                };
+                }
                 multiplier = Math.Min(combo + 1, BaseParameters.MaxMultiplier);
-                if (note.IsPercussionPhrase)
+                if (Notes[i].IsPercussionPhrase)
                 {
                     // Intentionally not counting percussion notes for base score so they don't affect star calculations
                     // baseScore += POINTS_PER_PERCUSSION * note.ChildNotes.Count * multiplier;

@@ -11,11 +11,15 @@
         Rhythm,
         Keys,
         Vocals,
-        Drums,
+        Drums1,
+        Drums2,
+        Drums3,
+        Drums4,
         Crowd,
         Preview,
         VoxSample,
         Metronome,
+        VenueSample,
     }
 
     public enum SfxSample

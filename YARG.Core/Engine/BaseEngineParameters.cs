@@ -86,7 +86,7 @@ namespace YARG.Core.Engine
                 EnableLanes = stream.ReadBoolean();
             }
 
-            if (version >= 16)
+            if (version >= Replays.ReplayIO.STAR_THRESHOLD_BASIS_VERSION)
             {
                 StarThresholdBasis = (StarThresholdBasis) stream.ReadByte();
             }

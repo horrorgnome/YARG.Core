@@ -28,9 +28,26 @@ namespace YARG.Core.Replays
     {
         private static readonly EightCC REPLAY_MAGIC_HEADER_OLD = new('Y', 'A', 'R', 'G', 'P', 'L', 'A', 'Y');
         private static readonly EightCC REPLAY_MAGIC_HEADER = new('Y', 'A', 'R', 'E', 'P', 'L', 'A', 'Y');
+        internal const int VOCAL_SESSION_VERSION = 21;
+        internal const int STAR_THRESHOLD_BASIS_VERSION = 22;
 
-        public static readonly (int OLD_MIN, int METADATA_MIN, int DATA_MIN, int CURRENT) REPLAY_VERSIONS = (4, 6, 9, 16);
-        private const int ENGINE_VERSION = 5;
+        /// <summary>
+        /// OLD_MIN - The lowest version where anything "can" be read, but needs to use a different deserialization due to replay format changes. <br/>
+        /// METADATA_MIN - The lowest version where metadata can be read from the replay. <br/>
+        /// DATA_MIN - The lowest version where a replay can be loaded and played back. <br/>
+        /// CURRENT - The current version of the replay format. Increase whenever new metadata is added to the replay format. <br/>
+        /// </summary>
+        /// <remarks>
+        /// When increasing the replay version, update the "Menu.History.ReplayVersions" localization keys
+        /// (replay-engine pairs) to accurately reflect the game versions displayed in the history menu.
+        /// </remarks>
+        public static readonly (int OLD_MIN, int METADATA_MIN, int DATA_MIN, int CURRENT) REPLAY_VERSIONS = (4, 6, 9, STAR_THRESHOLD_BASIS_VERSION);
+        /// <remarks>
+        /// Increase this whenever the engine is functionally changed in any way,
+        /// to where a replay may no longer simulate accurately what was originally performed.
+        /// Also update the replay-engine pairs in the "Menu.History.ReplayVersions" localization keys.
+        /// </remarks>
+        public const int ENGINE_VERSION = 9;
 
         public static (ReplayReadResult Result, ReplayInfo Info, ReplayData Data) TryDeserialize(string path, ReplayReadOptions replayOptions)
         {
@@ -215,7 +232,7 @@ namespace YARG.Core.Replays
             }
         }
 
-        public static (bool Success, ReplayInfo Info) TrySerialize(string directory, SongEntry song, float speed, double length, int score, StarAmount stars, PauseInfo[] pauses, ReplayStats[] stats, ReplayData data)
+        public static (bool Success, ReplayInfo Info) TrySerialize(string directory, SongEntry song, float speed, double length, int score, StarAmount stars, PauseInfo[] pauses, bool censorshipEnabled, ReplayStats[] stats, ReplayData data)
         {
             try
             {
@@ -227,7 +244,7 @@ namespace YARG.Core.Replays
                 var replayName = ReplayInfo.ConstructReplayName(song.Name, song.Artist, song.Charter, in date);
 
                 var path = Path.Combine(directory, replayName + ".replay");
-                var info = new ReplayInfo(path, replayName, REPLAY_VERSIONS.CURRENT, ENGINE_VERSION, in replayChecksum, song.Name, song.Artist, song.Charter, song.Hash, in date, speed, length, score, stars, pauses, stats);
+                var info = new ReplayInfo(path, replayName, REPLAY_VERSIONS.CURRENT, ENGINE_VERSION, in replayChecksum, song.Name, song.Artist, song.Charter, song.Hash, in date, speed, length, score, stars, pauses, censorshipEnabled, stats);
 
                 // Write all the data for the header hash
                 using var headerStream = new MemoryStream();
@@ -285,7 +302,7 @@ namespace YARG.Core.Replays
             var songChecksum = HashWrapper.Deserialize(ref memStream);
 
             var replayName = ReplayInfo.ConstructReplayName(song, artist, charter, in date);
-            var info = new ReplayInfo(path, replayName, replayVersion, engineVersion, in replayChecksum, song, artist, charter, in songChecksum, in date, DEFAULT_SPEED, length, score, stars, Array.Empty<PauseInfo>(), Array.Empty<ReplayStats>());
+            var info = new ReplayInfo(path, replayName, replayVersion, engineVersion, in replayChecksum, song, artist, charter, in songChecksum, in date, DEFAULT_SPEED, length, score, stars, Array.Empty<PauseInfo>(), false, Array.Empty<ReplayStats>());
             return (ReplayReadResult.MetadataOnly, info);
         }
     }

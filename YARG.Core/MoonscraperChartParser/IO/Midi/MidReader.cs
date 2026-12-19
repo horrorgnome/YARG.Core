@@ -37,6 +37,47 @@ namespace MoonscraperChartEditor.Song.IO
             { MidIOHelper.HARMONY_3_TRACK_2, false },
         };
 
+        private static string GetRecognizedTrackName(TrackChunk track)
+        {
+            string firstTrackName = string.Empty;
+            long tick = 0;
+
+            foreach (var midiEvent in track.Events)
+            {
+                tick += midiEvent.DeltaTime;
+                if (tick != 0)
+                {
+                    break;
+                }
+
+                if (midiEvent is not SequenceTrackNameEvent trackName)
+                {
+                    continue;
+                }
+
+                firstTrackName = firstTrackName.Length == 0 ? trackName.Text : firstTrackName;
+                if (IsRecognizedTrackName(trackName.Text))
+                {
+                    return trackName.Text;
+                }
+            }
+
+            return firstTrackName;
+        }
+
+        private static bool IsRecognizedTrackName(string trackName)
+        {
+            return trackName is MidIOHelper.BEAT_TRACK
+                or MidIOHelper.EVENTS_TRACK
+                or MidIOHelper.VENUE_TRACK
+                or MidIOHelper.PRO_KEYS_EXPERT
+                or MidIOHelper.PRO_KEYS_HARD
+                or MidIOHelper.PRO_KEYS_MEDIUM
+                or MidIOHelper.PRO_KEYS_EASY
+                or MidIOHelper.VOCALS_TRACK
+                || MidIOHelper.TrackNameToInstrumentMap.ContainsKey(trackName);
+        }
+
         private struct TimedMidiEvent
         {
             public MidiEvent midiEvent;
@@ -69,6 +110,9 @@ namespace MoonscraperChartEditor.Song.IO
             public List<EventProcessFn> forcingProcessList;
             public List<EventProcessFn> sysexProcessList;
             public IReadOnlyList<EventProcessFn> postProcessList;
+
+            // Whether a drums tom marker covers a note, which makes the drums pro
+            public bool tomMarker;
         }
 
         public static MoonSong ReadMidi(string path)
@@ -111,7 +155,10 @@ namespace MoonscraperChartEditor.Song.IO
                 throw new InvalidDataException("MIDI file has no beat resolution set!");
             }
 
-            var song = new MoonSong((uint) ticks.TicksPerQuarterNote);
+            var song = new MoonSong((uint) ticks.TicksPerQuarterNote)
+            {
+                UsesMidiNaturalHopoSubsetException = true,
+            };
 
             // Apply settings
             song.hopoThreshold = settings.HopoThreshold > ParseSettings.SETTING_DEFAULT
@@ -147,7 +194,7 @@ namespace MoonscraperChartEditor.Song.IO
                     continue;
                 }
 
-                string trackName = track.GetTrackName();
+                string trackName = GetRecognizedTrackName(track);
                 if (trackName == MidIOHelper.EVENTS_TRACK)
                 {
                     ReadSongGlobalEvents(track, song);
@@ -155,6 +202,7 @@ namespace MoonscraperChartEditor.Song.IO
                 }
             }
 
+            bool beatsRead = false;
             for (int i = 1; i < midi.Chunks.Count; i++)
             {
                 var chunk = midi.Chunks[i];
@@ -170,11 +218,16 @@ namespace MoonscraperChartEditor.Song.IO
                     continue;
                 }
 
-                string trackName = track.GetTrackName();
+                string trackName = GetRecognizedTrackName(track);
                 switch (trackName)
                 {
                     case MidIOHelper.BEAT_TRACK:
-                        ReadSongBeats(track, song);
+                        // Only the first BEAT track is read
+                        if (!beatsRead)
+                        {
+                            ReadSongBeats(track, song);
+                            beatsRead = true;
+                        }
                         break;
 
                     case MidIOHelper.EVENTS_TRACK:
@@ -866,9 +919,12 @@ namespace MoonscraperChartEditor.Song.IO
                 switch (noteType)
                 {
                     case MoonNote.MoonNoteType.Strum:
+                        if ((note.flags & MoonNote.Flags.Forced_Hopo) != 0)
+                            continue;
+
                         note.flags |= MoonNote.Flags.Forced_Strum;
                         note.flags &= ~MoonNote.Flags.Forced_Hopo;
-                        if (!note.isChord && note.IsNaturalHopo(song.hopoThreshold))
+                        if (!note.isChord && note.IsNaturalHopo(song.hopoThreshold, song.UsesMidiNaturalHopoSubsetException))
                             note.flags |= MoonNote.Flags.Forced;
                         else
                             note.flags &= ~MoonNote.Flags.Forced;
@@ -877,7 +933,7 @@ namespace MoonscraperChartEditor.Song.IO
                     case MoonNote.MoonNoteType.Hopo:
                         note.flags |= MoonNote.Flags.Forced_Hopo;
                         note.flags &= ~MoonNote.Flags.Forced_Strum;
-                        if (note.isChord || !note.IsNaturalHopo(song.hopoThreshold))
+                        if (note.isChord || !note.IsNaturalHopo(song.hopoThreshold, song.UsesMidiNaturalHopoSubsetException))
                             note.flags |= MoonNote.Flags.Forced;
                         else
                             note.flags &= ~MoonNote.Flags.Forced;
@@ -893,7 +949,7 @@ namespace MoonscraperChartEditor.Song.IO
                         continue;
                 }
 
-                var finalType = note.GetGuitarNoteType(song.hopoThreshold);
+                var finalType = note.GetGuitarNoteType(song.hopoThreshold, song.UsesMidiNaturalHopoSubsetException);
                 YargLogger.AssertFormat(finalType == noteType, "Note type forcing was not successful! Tried to apply {0}, got {1} instead", noteType, finalType);
             }
         }
@@ -911,6 +967,34 @@ namespace MoonscraperChartEditor.Song.IO
             eventProcessParams.forcingProcessList.Add((ref EventProcessParams processParams) =>
             {
                 ProcessNoteOnEventAsFlagTogglePostDelay(ref processParams, startTick, endTick, flags, individualNoteSpecifier);
+            });
+        }
+
+        private static void ProcessNoteOnEventAsTomMarker(ref EventProcessParams eventProcessParams, int pad)
+        {
+            ProcessNoteOnEventAsFlagToggle(ref eventProcessParams, MoonNote.Flags.ProDrums_Cymbal, pad);
+
+            var timedEvent = eventProcessParams.timedEvent;
+            uint startTick = (uint)timedEvent.startTick;
+            uint endTick = (uint)timedEvent.endTick;
+            // Exclude the last tick of the marker
+            if (endTick > startTick)
+                --endTick;
+
+            // A marker that covers a note of any difficulty, kicks included, makes the drums pro.
+            // Delay the check until all the notes are in.
+            eventProcessParams.forcingProcessList.Add((ref EventProcessParams processParams) =>
+            {
+                foreach (var difficulty in EnumExtensions<MoonSong.Difficulty>.Values)
+                {
+                    var chart = processParams.song.GetChart(processParams.instrument, difficulty);
+                    MoonObjectHelper.GetRange(chart.notes, startTick, endTick, out _, out int length);
+                    if (length > 0)
+                    {
+                        processParams.tomMarker = true;
+                        return;
+                    }
+                }
             });
         }
 
@@ -957,9 +1041,9 @@ namespace MoonscraperChartEditor.Song.IO
 
             uint startTick = (uint)timedEvent.startTick;
             uint endTick = (uint)timedEvent.endTick;
-            // Tap note phrases do *not* exclude the last tick, based on both Phase Shift and Clone Hero
-            // if (endTick > startTick)
-            //     --endTick;
+            // Exclude the last tick of the phrase
+            if (endTick > startTick)
+                --endTick;
 
             if (startEvent.difficulty == PhaseShiftSysEx.Difficulty.All)
             {

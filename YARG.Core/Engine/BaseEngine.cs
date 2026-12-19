@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using YARG.Core.Chart;
 using YARG.Core.Input;
@@ -15,6 +15,8 @@ namespace YARG.Core.Engine
         // Max number of measures that SP will last when draining
         // SP draining is done based on measures
         protected const int STAR_POWER_MAX_MEASURES = 8;
+        protected const int STAR_POWER_MAX_BEATS = STAR_POWER_MAX_MEASURES * 4;
+        protected const double STAR_POWER_GAIN_FACTOR = STAR_POWER_MAX_BEATS / (double) (STAR_POWER_MAX_BEATS - 2); // - 2 for leniency
 
         // Beat fraction to use for the sustain burst threshold
         protected const int SUSTAIN_BURST_FRACTION = 4;
@@ -27,6 +29,7 @@ namespace YARG.Core.Engine
         public delegate void CodaEndEvent(CodaSection codaSection);
         public delegate void ComboResetEvent();
         public delegate void ComboIncrementEvent(int amount);
+        public delegate void PlayerRevivedEvent();
 
         public delegate void UnisonBonusAwardedEvent();
         public StarPowerStatusEvent? OnStarPowerStatus;
@@ -38,6 +41,7 @@ namespace YARG.Core.Engine
         public ComboResetEvent?      OnComboReset;
         public ComboIncrementEvent?  OnComboIncrement;
         public UnisonBonusAwardedEvent? OnUnisonBonusAwarded;
+        public PlayerRevivedEvent?    OnPlayerRevived;
 
         public bool CanStarPowerActivate => BaseStats.StarPowerTickAmount >= TicksPerHalfSpBar;
         public int BaseScore { get; protected set; }
@@ -62,6 +66,7 @@ namespace YARG.Core.Engine
         private readonly List<EngineFrameUpdate> _scheduledUpdates = new();
 
         public int NoteIndex { get; protected set; }
+        public abstract int NoteCount { get; }
 
         public double CurrentTime { get; protected set; }
         public double LastUpdateTime { get; protected set; }
@@ -126,7 +131,7 @@ namespace YARG.Core.Engine
 
         public double BaseTimeInStarPower { get; protected set; }
 
-        public          int[]  StarScoreThresholds { get; protected set;  }
+        public          int[]?  StarScoreThresholds { get; protected set;  }
 
         public readonly struct EngineFrameUpdate
         {
@@ -147,7 +152,6 @@ namespace YARG.Core.Engine
 
         protected double LaneAutohitExpireTime;
         public bool IsLaneActive => RequiredLaneNote != -1;
-        public bool LanesExist => CurrentLaneIndex <= TotalLanes;
 
         /// <summary>
         /// Whether or not the specified engine should treat a note as a chord, or separately.
@@ -173,6 +177,8 @@ namespace YARG.Core.Engine
         }
 
         protected bool InhibitCoda = false;
+
+        protected bool PlayerNeedsRevive = false;
 
         public EngineTimer GetStarPowerWhammyTimer() => StarPowerWhammyTimer;
 
@@ -424,7 +430,6 @@ namespace YARG.Core.Engine
             CodaHasStarted = false;
 
             TotalLanes = 0;
-            CurrentLaneIndex = 1;
             RequiredLaneNote = -1;
             NextTrillNote = -1;
             LaneAutohitExpireTime = -1;
@@ -465,8 +470,42 @@ namespace YARG.Core.Engine
             return BaseStats.StarPowerTickAmount / (double) TicksPerFullSpBar;
         }
 
+        /// <summary>
+        /// Predicts when whammy gain will first round Star Power up to at least half a bar.
+        /// The prediction is made from the simulated amount and remainder at
+        /// <paramref name="maxWhammyTick"/>, so it does not move with the frame boundary at which
+        /// queued updates happened to be generated.
+        /// </summary>
+        internal static double CalculateStarPowerHalfBarTime(SyncTrack syncTrack, uint maxWhammyTick,
+            uint simulatedSpTickAmount, double whammyTickRemainder, uint ticksPerHalfSpBar)
+        {
+            if (simulatedSpTickAmount <= ticksPerHalfSpBar)
+            {
+                return syncTrack.TickToTime(maxWhammyTick);
+            }
+
+            // CalculateStarPowerGain uses Math.Round and carries the fractional remainder across
+            // updates, so StarPowerTickAmount reaches ticksPerHalfSpBar on the first tick whose
+            // unrounded total is at least ticksPerHalfSpBar - 0.5.
+            double excess = (long) simulatedSpTickAmount - ticksPerHalfSpBar + whammyTickRemainder + 0.5;
+            long ticksBeforeMax = Math.Max(0L, (long) Math.Floor(excess / STAR_POWER_GAIN_FACTOR));
+            uint crossingTick = (uint) Math.Max(0L, (long) maxWhammyTick - ticksBeforeMax);
+            return syncTrack.TickToTime(crossingTick);
+        }
+
         protected void ActivateStarPower()
         {
+            // I don't think RB quite did it this way, but we'll let players burn half a bar to revive bandmates
+            // even if they are already in SP, so long as they have enough
+            if (PlayerNeedsRevive && BaseStats.StarPowerTickAmount >= TicksPerHalfSpBar)
+            {
+                // Dock starpower and send revive event
+                BaseStats.StarPowerTickAmount -= TicksPerHalfSpBar;
+                BaseStats.StarPowerRevives++;
+                OnPlayerRevived?.Invoke();
+                return;
+            }
+
             if (BaseStats.IsStarPowerActive)
             {
                 return;
@@ -482,6 +521,8 @@ namespace YARG.Core.Engine
             YargLogger.LogFormatTrace("Activated at SP tick {0}, ends at SP tick {1}. Start time: {2}, End time: {3}",
                 StarPowerTickActivationPosition, StarPowerTickEndPosition, StarPowerActivationTime, StarPowerEndTime);
 
+            RebaseSustains(CurrentTick);
+
             BaseStats.IsStarPowerActive = true;
 
             UpdateMultiplier();
@@ -493,6 +534,8 @@ namespace YARG.Core.Engine
         {
             YargLogger.LogFormatTrace("Star Power ended at {0} (tick: {1})", CurrentTime,
                 StarPowerTickPosition);
+
+            RebaseSustains(CurrentTick);
 
             BaseStats.IsStarPowerActive = false;
 
@@ -636,6 +679,16 @@ namespace YARG.Core.Engine
 
             CurrentCodaIndex++;
             InhibitCoda = false;
+        }
+
+        public void PlayerHasFailed()
+        {
+            PlayerNeedsRevive = true;
+        }
+
+        public void PlayerHasRevived()
+        {
+            PlayerNeedsRevive = false;
         }
     }
 }

@@ -41,7 +41,8 @@ namespace MoonscraperChartEditor.Song.IO
         private static readonly Dictionary<int, EventProcessFn> ProGuitarNoteProcessMap = BuildProGuitarNoteProcessDict();
         private static readonly Dictionary<int, EventProcessFn> DrumsNoteProcessMap = BuildDrumsNoteProcessDict(enableVelocity: false);
         private static readonly Dictionary<int, EventProcessFn> DrumsNoteProcessMap_Velocity = BuildDrumsNoteProcessDict(enableVelocity: true);
-        private static readonly Dictionary<int, EventProcessFn> VocalsNoteProcessMap = BuildVocalsNoteProcessDict();
+        private static readonly Dictionary<int, EventProcessFn> VocalsNoteProcessMap = BuildVocalsNoteProcessDict(enableCensorship: false);
+        private static readonly Dictionary<int, EventProcessFn> VocalsNoteProcessMap_Censorship = BuildVocalsNoteProcessDict(enableCensorship: true);
         private static readonly Dictionary<int, EventProcessFn> ProKeysNoteProcessMap = BuildProKeysNoteProcessDict();
         private static readonly Dictionary<int, EventProcessFn> EliteDrumsNoteProcessMap = BuildEliteDrumsNoteProcessDict(strictHatPedalState: false);
         private static readonly Dictionary<int, EventProcessFn> EliteDrumsNoteProcessMap_Strict = BuildEliteDrumsNoteProcessDict(strictHatPedalState: true);
@@ -126,6 +127,7 @@ namespace MoonscraperChartEditor.Song.IO
 
         private static readonly Dictionary<string, ProcessModificationProcessFn> VocalsTextProcessMap = new()
         {
+            {MidIOHelper.CENSORSHIP_MARKERS_TEXT, SwitchToVocalsCensorshipMarkersProcessMap },
         };
 
         private static readonly Dictionary<string, ProcessModificationProcessFn> ProKeysTextProcessMap = new()
@@ -198,6 +200,7 @@ namespace MoonscraperChartEditor.Song.IO
 
         private static readonly List<EventProcessFn> DrumsPostProcessList = new()
         {
+            ResolveProDrumsGreenNotes,
             DisambiguateDrumsType,
             ReplaceDrumFillDuringCoda,
             SetCodaFlags,
@@ -471,6 +474,7 @@ namespace MoonscraperChartEditor.Song.IO
                     if (phrase.type == MoonPhrase.Type.ProDrums_Activation
                         && codaRanges.Any(range => phrase.tick >= range.start && phrase.tick <= range.end))
                     {
+                        phrase.ConvertedFromDrumFill = true;
                         phrase.type = MoonPhrase.Type.BigRockEnding;
                     }
                 }
@@ -525,6 +529,20 @@ namespace MoonscraperChartEditor.Song.IO
             }
 
             return codaRanges;
+        }
+
+        // In pro drums, 101 (and each difficulty's N 5) on the tick of a 100 becomes a blue tom, or is dropped when the
+        // tick has a 99. Runs before DisambiguateDrumsType, after the tom markers have set the cymbal flags.
+        private static void ResolveProDrumsGreenNotes(ref EventProcessParams processParams)
+        {
+            // A tom marker that covers a note makes the drums pro, unless they were given as five lane
+            if (processParams.settings.DrumsType is DrumsType.FiveLane || !processParams.tomMarker)
+                return;
+
+            foreach (var difficulty in EnumExtensions<MoonSong.Difficulty>.Values)
+            {
+                processParams.song.GetChart(processParams.instrument, difficulty).ResolveProDrumsGreenNotes();
+            }
         }
 
         private static void DisambiguateDrumsType(ref EventProcessParams processParams)
@@ -747,6 +765,19 @@ namespace MoonscraperChartEditor.Song.IO
             // Switch process map to elite drums strict hat pedal state process map
             processParams.noteProcessMap = EliteDrumsNoteProcessMap_Strict;
         }
+
+        private static void SwitchToVocalsCensorshipMarkersProcessMap(ref EventProcessParams processParams)
+        {
+            var gameMode = MoonSong.InstrumentToChartGameMode(processParams.instrument);
+            if (gameMode != MoonChart.GameMode.Vocals)
+            {
+                YargLogger.LogFormatWarning("Attempted to apply vocals censorship state process map to non-vocals instrument: {0}", processParams.instrument);
+                return;
+            }
+
+            processParams.noteProcessMap = VocalsNoteProcessMap_Censorship;
+        }
+
         private static Dictionary<int, EventProcessFn> BuildCommonPhraseProcessMap(CommonPhraseSettings settings)
         {
             var processMap = new Dictionary<int, EventProcessFn>();
@@ -777,22 +808,6 @@ namespace MoonscraperChartEditor.Song.IO
 
             if (settings.lanePhrases)
             {
-                static void ProcessLanePhrase(ref EventProcessParams processParams, MoonPhrase.Type phraseType)
-                {
-                    if (processParams.timedEvent.midiEvent is not NoteEvent noteEvent)
-                    {
-                        YargLogger.FailFormat("Wrong note event type! Expected: {0}, Actual: {1}",
-                            typeof(NoteEvent), processParams.timedEvent.midiEvent.GetType());
-                        return;
-                    }
-
-                    ProcessNoteOnEventAsSpecialPhrase(ref processParams, phraseType, MoonSong.Difficulty.Expert);
-                    if ((int)noteEvent.Velocity is >= 41 and <= 50)
-                    {
-                        ProcessNoteOnEventAsSpecialPhrase(ref processParams, phraseType, MoonSong.Difficulty.Hard);
-                    }
-                }
-
                 processMap.Add(MidIOHelper.TREMOLO_LANE_NOTE, (ref EventProcessParams eventProcessParams) => {
                     ProcessLanePhrase(ref eventProcessParams, MoonPhrase.Type.TremoloLane);
                 });
@@ -1030,6 +1045,12 @@ namespace MoonscraperChartEditor.Song.IO
                 { MidIOHelper.DRUM_FILL_NOTE_4, (ref EventProcessParams eventProcessParams) => {
                     ProcessNoteOnEventAsSpecialPhrase(ref eventProcessParams, MoonPhrase.Type.ProDrums_Activation);
                 }},
+                { MidIOHelper.DRUMS_KICK_LANE_NOTE, (ref EventProcessParams eventProcessParams) => {
+                    ProcessLanePhrase(ref eventProcessParams, MoonPhrase.Type.ProDrums_KickLane);
+                }},
+                { MidIOHelper.FLAM_MARKER, (ref EventProcessParams eventProcessParams) => {
+                    ProcessFlamMarker(ref eventProcessParams);
+                }},
             };
 
             var DrumPadToMidiKey = new Dictionary<MoonNote.DrumPad, int>()
@@ -1114,7 +1135,7 @@ namespace MoonscraperChartEditor.Song.IO
 
                 processFnDict.Add(midiKey, (ref EventProcessParams eventProcessParams) =>
                 {
-                    ProcessNoteOnEventAsFlagToggle(ref eventProcessParams, MoonNote.Flags.ProDrums_Cymbal, pad);
+                    ProcessNoteOnEventAsTomMarker(ref eventProcessParams, pad);
                 });
             }
 
@@ -1140,7 +1161,7 @@ namespace MoonscraperChartEditor.Song.IO
             return processFnDict;
         }
 
-        private static Dictionary<int, EventProcessFn> BuildVocalsNoteProcessDict()
+        private static Dictionary<int, EventProcessFn> BuildVocalsNoteProcessDict(bool enableCensorship)
         {
             var processFnDict = new Dictionary<int, EventProcessFn>()
             {
@@ -1171,8 +1192,17 @@ namespace MoonscraperChartEditor.Song.IO
                         ProcessNoteOnEventAsNote(ref newParams, difficulty, 0, MoonNote.Flags.Vocals_Percussion,
                             sustainCutoff: false);
                     };
-                }},
+                }}
             };
+            if (enableCensorship)
+            {
+                processFnDict.Add(
+                    MidIOHelper.VOCAL_CENSORSHIP, (ref EventProcessParams eventProcessParams) =>
+                    {
+                        ProcessNoteOnEventAsFlagToggle(ref eventProcessParams, MoonNote.Flags.Vocals_Censorship, -1);
+                    }
+                );
+            }
 
             for (int i = MidIOHelper.VOCALS_RANGE_START; i <= MidIOHelper.VOCALS_RANGE_END; i++)
             {
@@ -1422,5 +1452,74 @@ namespace MoonscraperChartEditor.Song.IO
 
             return processFnDict;
         }
+
+        private static void ProcessLanePhrase(ref EventProcessParams processParams, MoonPhrase.Type phraseType)
+        {
+            if (processParams.timedEvent.midiEvent is not NoteEvent noteEvent)
+            {
+                YargLogger.FailFormat("Wrong note event type! Expected: {0}, Actual: {1}",
+                    typeof(NoteEvent), processParams.timedEvent.midiEvent.GetType());
+                return;
+            }
+
+            foreach (var difficulty in EnumExtensions<MoonSong.Difficulty>.Values)
+            {
+                if (VelocityIncludesDifficulty((int) noteEvent.Velocity, difficulty))
+                {
+                    ProcessNoteOnEventAsSpecialPhrase(ref processParams, phraseType, difficulty);
+                }
+            }
+        }
+
+        private static void ProcessFlamMarker(ref EventProcessParams processParams)
+        {
+            if (processParams.timedEvent.midiEvent is not NoteEvent noteEvent)
+            {
+                YargLogger.FailFormat("Wrong note event type! Expected: {0}, Actual: {1}",
+                    typeof(NoteEvent), processParams.timedEvent.midiEvent.GetType());
+                return;
+            }
+
+            int velocity = (int) noteEvent.Velocity;
+            uint startTick = (uint) processParams.timedEvent.startTick;
+            uint endTick = (uint) processParams.timedEvent.endTick;
+            // Exclude the last tick of the marker
+            if (endTick > startTick)
+                --endTick;
+
+            // Delay the actual processing once all the notes are actually in
+            processParams.forcingProcessList.Add((ref EventProcessParams postParams) =>
+            {
+                foreach (var difficulty in EnumExtensions<MoonSong.Difficulty>.Values)
+                {
+                    if (!VelocityIncludesDifficulty(velocity, difficulty))
+                        continue;
+
+                    // Every note the marker covers is a flam, kicks included
+                    var chart = postParams.song.GetChart(postParams.instrument, difficulty);
+                    MoonObjectHelper.GetRange(chart.notes, startTick, endTick, out int index, out int length);
+                    for (int i = index; i < index + length; ++i)
+                    {
+                        chart.notes[i].flags |= MoonNote.Flags.ProDrums_Flam;
+                    }
+                }
+            });
+        }
+
+        // A lane or flam marker's velocity picks its difficulties:
+        // 21-30 every difficulty, 31-40 Medium and up, 41-50 Hard and up, and any other Expert only
+        private static bool VelocityIncludesDifficulty(int velocity, MoonSong.Difficulty difficulty)
+        {
+            if (velocity < 21 || velocity > 50)
+                return difficulty == MoonSong.Difficulty.Expert;
+
+            return difficulty switch
+            {
+                MoonSong.Difficulty.Easy => velocity <= 30,
+                MoonSong.Difficulty.Medium => velocity <= 40,
+                _ => true,
+            };
+        }
+
     }
 }

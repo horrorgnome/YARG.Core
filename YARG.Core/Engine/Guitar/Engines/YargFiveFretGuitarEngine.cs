@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using YARG.Core.Chart;
 using YARG.Core.Input;
@@ -8,43 +8,72 @@ namespace YARG.Core.Engine.Guitar.Engines
 {
     public class YargFiveFretGuitarEngine : GuitarEngine
     {
+        // Special value used to trigger BRE animations for open notes, since most BRE animation is
+        // driven by GuitarActions, which don't include an explicit "open strum" value
+        public const int OPEN_BRE_INPUT = int.MaxValue;
+
+        // The fret mask of the note the bot last pressed, without any extended sustain bits
+        // OR'd in. The bot's held-button mask is rebuilt from this on every update.
+        private byte _botBaseMask = OPEN_MASK;
+
+        protected override int WildcardMask => 1 << ((int)FiveFretGuitarFret.Wildcard - 1);
+
         public YargFiveFretGuitarEngine(InstrumentDifficulty<GuitarNote> chart, SyncTrack syncTrack,
             GuitarEngineParameters engineParameters, bool isBot)
             : base(chart, syncTrack, engineParameters, isBot)
         {
         }
 
+        public override void Reset(bool keepCurrentButtons = false)
+        {
+            base.Reset(keepCurrentButtons);
+
+            // Match the (possibly kept) button mask so the next mask rebuild does not
+            // resurrect frets from a previous run of the engine.
+            _botBaseMask = EffectiveButtonMask;
+        }
+
         protected override void UpdateBot(double time)
         {
-            if (!IsBot || NoteIndex >= Notes.Count)
+            if (!IsBot)
             {
                 return;
             }
 
-            IsStarPowerInputActive = CanStarPowerActivate && !IsStarPowerInputActive;
-
-            var note = Notes[NoteIndex];
-
-            if (time < note.Time)
+            if (NoteIndex < Notes.Count)
             {
-                return;
+                IsStarPowerInputActive = CanStarPowerActivate && !IsStarPowerInputActive;
+
+                var note = Notes[NoteIndex];
+
+                if (time >= note.Time)
+                {
+                    LastButtonMask = EffectiveButtonMask;
+                    _botBaseMask = (byte) note.NoteMask;
+                    EffectiveButtonMask = _botBaseMask;
+
+                    YargLogger.LogFormatTrace("[Bot] Set button mask to: {0}", EffectiveButtonMask);
+
+                    if (IsCodaActive)
+                    {
+                        HandleCodaFretChange(time);
+                    }
+
+                    HasTapped = EffectiveButtonMask != LastButtonMask;
+                    IsFretPress = true;
+                    HasStrummed = false;
+                    StrumLeniencyTimer.Start(time);
+                }
             }
 
-            LastButtonMask = EffectiveButtonMask;
-            EffectiveButtonMask = (byte) note.NoteMask;
-
-            YargLogger.LogFormatTrace("[Bot] Set button mask to: {0}", EffectiveButtonMask);
-
-            if (IsCodaActive)
-            {
-                HandleCodaFretChange(time);
-            }
-
-            HasTapped = EffectiveButtonMask != LastButtonMask;
-            IsFretPress = true;
-            HasStrummed = false;
-            StrumLeniencyTimer.Start(time);
-
+            // Rebuild the bot's held frets on every update: the last pressed note, plus the
+            // frets of extended sustains that are still active. Previously the mask was only
+            // rewritten on a new note press, so the fret of a sustain that ended in between
+            // was held down until the bot's next note. That stale fret matches neither a
+            // still-held overlapping sustain nor a valid anchor (in six-fret, a fret of the
+            // same fret number from the other row never is), which dropped the sustain the
+            // moment the previous one ended - exactly where a real player would let go.
+            byte mask = _botBaseMask;
             foreach (var sustain in ActiveSustains)
             {
                 var sustainNote = sustain.Note;
@@ -56,17 +85,15 @@ namespace YARG.Core.Engine.Guitar.Engines
 
                 if (sustainNote.IsDisjoint)
                 {
-                    EffectiveButtonMask |= (byte) sustainNote.DisjointMask;
-
-                    YargLogger.LogFormatTrace("[Bot] Added Disjoint Sustain Mask {0} to button mask. {1}", sustainNote.DisjointMask, EffectiveButtonMask);
+                    mask |= (byte) sustainNote.DisjointMask;
                 }
                 else
                 {
-                    EffectiveButtonMask |= (byte) sustainNote.NoteMask;
-
-                    YargLogger.LogFormatTrace("[Bot] Added Sustain Mask {0} to button mask. {1}", sustainNote.NoteMask, EffectiveButtonMask);
+                    mask |= (byte) sustainNote.NoteMask;
                 }
             }
+
+            EffectiveButtonMask = mask;
         }
 
         protected override void MutateStateWithInput(GameInput gameInput)
@@ -372,7 +399,7 @@ namespace YARG.Core.Engine.Guitar.Engines
             // If masked/extended sustain logic didn't work, try original ButtonMask
             return IsNoteHittable(note, EffectiveButtonMask);
 
-            static bool IsNoteHittable(GuitarNote note, ushort buttonsMasked)
+            bool IsNoteHittable(GuitarNote note, ushort buttonsMasked)
             {
                 // Wildcard notes are always hittable regardless of what frets are held
                 if (note.Fret == (int) FiveFretGuitarFret.Wildcard)
@@ -437,25 +464,15 @@ namespace YARG.Core.Engine.Guitar.Engines
 
                     // Anchoring hopo/tap chords
 
-                    // Gets the lowest fret of the chord.
-                    var chordMask = 0;
-                    for (var fret = GuitarAction.GreenFret; fret <= GuitarAction.OrangeFret; fret++)
-                    {
-                        chordMask = 1 << (int) fret;
-
-                        // If the current fret mask is part of the chord, break
-                        if ((chordMask & note.NoteMask) == chordMask)
-                        {
-                            break;
-                        }
-                    }
+                    // Get the lowest fret of the chord.
+                    int chordMask = GetChordLowestFretMask(note);
 
                     // Anchor part:
                     // Lowest fret of chord must be bigger or equal to anchor buttons
                     // (can't hold note higher than the highest fret of chord)
 
                     // Button mask subtract the anchor must equal chord mask (all frets of chord held)
-                    return chordMask >= anchorButtons && buttonsMasked - anchorButtons == note.NoteMask;
+                    return IsAnchoringValid(anchorButtons, chordMask) && buttonsMasked - anchorButtons == note.NoteMask;
                 }
 
                 // Anchoring single notes
@@ -463,12 +480,18 @@ namespace YARG.Core.Engine.Guitar.Engines
 
                 // Remove the open mask from note otherwise this will always pass (as its higher than all notes)
                 // This is only used for single notes, open chords are handled above
-                return anchorButtons < (noteMask & unchecked((byte) ~OPEN_MASK));
+                return IsAnchoringValid(anchorButtons, noteMask & unchecked((byte) ~OPEN_MASK));
             }
         }
 
         protected override void HitNote(GuitarNote note)
         {
+            if (note.WasHit || note.WasMissed)
+            {
+                base.HitNote(note);
+                return;
+            }
+
             // Defines whether solo tapping is allowed
             // Only if SoloTaps engine parameter is set, solo is active, and no non-solo buttons are pressed
             bool SoloTapAllowed = EngineParameters.SoloTaps && (IsSoloActive || note.IsSoloStart) && !StandardButtonHeld;
@@ -489,14 +512,33 @@ namespace YARG.Core.Engine.Guitar.Engines
 
             StrumLeniencyTimer.Disable(CurrentTime, early: true);
 
-            for(int i = 0; i < ActiveSustains.Count; i++)
+            // Do this to prevent star updates from double-counting these sustain points
+            // Sustains will be unconditionally updated immediately after this anyway, which will replace this value
+            EngineStats.PendingScore = 0;
+
+            for (int i = 0; i < ActiveSustains.Count; i++)
             {
-                var sustainNote = ActiveSustains[i].Note;
+                ref var sustain = ref ActiveSustains[i];
+                var sustainNote = sustain.Note;
 
                 var sustainMask = sustainNote.IsDisjoint ? sustainNote.DisjointMask : sustainNote.NoteMask;
                 if ((sustainMask & note.NoteMask) != 0)
                 {
-                    EndSustain(i, true, CurrentTick >= sustainNote.TickEnd);
+                    bool isBurst = IsSustainBursted(sustainNote);
+                    bool isEndOfSustain = CurrentTick >= sustainNote.TickEnd;
+
+                    if (!sustain.HasFinishedScoring)
+                    {
+                        if (isBurst || isEndOfSustain)
+                        {
+                            sustain.HasFinishedScoring = true;
+                        }
+
+                        CommitSustainPoints(ref sustain, isBurst || isEndOfSustain ? sustainNote.TickEnd : CurrentTick);
+                    }
+
+                    EndSustain(i, true, isEndOfSustain);
+                    i--;
                 }
             }
 
@@ -532,7 +574,7 @@ namespace YARG.Core.Engine.Guitar.Engines
             }
         }
 
-        protected bool CheckForGhostInput(GuitarNote note)
+        protected virtual bool CheckForGhostInput(GuitarNote note)
         {
             // First note cannot be ghosted, nor can a note be ghosted if a button is unpressed (pulloff)
             if (note.PreviousNote is null || !IsFretPress)
@@ -561,6 +603,24 @@ namespace YARG.Core.Engine.Guitar.Engines
             return false;
         }
 
+        /// <summary>
+        /// Checks if anchor buttons are valid for the given target fret value.
+        /// Anchor frets must be strictly lower than the target fret.
+        /// For 5-fret, fret number equals bit position, so direct comparison works.
+        /// </summary>
+        protected virtual bool IsAnchoringValid(int anchorButtons, int targetFretValue)
+        {
+            if (anchorButtons == 0)
+            {
+                return true;
+            }
+
+            // For 5-fret, bit position == fret number, MSB gives highest anchor fret.
+            // Compare bit positions on both sides: targetFretValue is a mask, so compare
+            // against its MSB index rather than the raw mask value.
+            return GetMostSignificantBit(anchorButtons) < GetMostSignificantBit(targetFretValue);
+        }
+
         private void HandleCodaFretChange(double time)
         {
             // We shouldn't be called if a coda isn't active, but let's check just in case
@@ -572,7 +632,7 @@ namespace YARG.Core.Engine.Guitar.Engines
             var coda = Codas[CurrentCodaIndex];
 
             // This creates a button mask for each fret, indexed by fret number
-            byte[] fretMask = new byte[5];
+            byte[] fretMask = CreateCodaFretMask();
             byte changed = (byte) 0;
             byte pressed = (byte) 0;
 
@@ -597,12 +657,19 @@ namespace YARG.Core.Engine.Guitar.Engines
                 }
             }
 
-            // Hit the corresponding coda lanes
-            for (int i = 0; i < fretMask.Length; i++)
+            if (pressed == OPEN_MASK)
             {
-                if ((fretMask[i] & pressed) > 0)
+                coda.HitLane(time, OPEN_BRE_INPUT);
+            }
+            else
+            {
+                // Hit the corresponding coda lanes
+                for (int i = 0; i < fretMask.Length; i++)
                 {
-                    coda.HitLane(time, i);
+                    if ((fretMask[i] & pressed) > 0)
+                    {
+                        coda.HitLane(time, i);
+                    }
                 }
             }
         }
@@ -618,11 +685,32 @@ namespace YARG.Core.Engine.Guitar.Engines
                     continue;
                 }
 
-                codaSections.Add(new CodaSection(5, phrase.Time, phrase.TimeEnd));
+                codaSections.Add(new CodaSection(GetCodaFretCount(), phrase.Time, phrase.TimeEnd));
             }
 
             return codaSections;
         }
+
+        protected virtual int GetChordLowestFretMask(GuitarNote note)
+        {
+            var chordMask = 0;
+            for (var fret = GuitarAction.GreenFret; fret <= GuitarAction.OrangeFret; fret++)
+            {
+                chordMask = 1 << (int) fret;
+
+                // If the current fret mask is part of the chord, break
+                if ((chordMask & note.NoteMask) == chordMask)
+                {
+                    break;
+                }
+            }
+
+            return chordMask;
+        }
+
+        protected virtual byte[] CreateCodaFretMask() => new byte[5];
+
+        protected virtual int GetCodaFretCount() => 5;
 
         protected bool IsGhostInTrillLeniencyWindow(int inputNote)
         {
@@ -650,5 +738,6 @@ namespace YARG.Core.Engine.Guitar.Engines
                 LaneIncludesInputNote(inputNote, Notes[NoteIndex - 1]) // That trill included the fretted note
             );
         }
+
     }
 }

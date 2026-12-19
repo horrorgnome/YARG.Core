@@ -11,14 +11,11 @@ namespace YARG.Core.Chart
 {
     internal partial class MoonSongLoader : ISongLoader
     {
-        private bool _discoFlip = false;
-
-        // Used to wipe lane markers from Beginner
-        private const NoteFlags NO_LANE_FLAGS = ~(NoteFlags.LaneStart | NoteFlags.LaneEnd | NoteFlags.Tremolo | NoteFlags.Trill);
+        private DrumsMixSetting _mixSetting = DrumsMixSetting.None;
 
         public InstrumentTrack<DrumNote> LoadDrumsTrack(Instrument instrument, InstrumentTrack<EliteDrumNote>? eliteDrumsFallback)
         {
-            _discoFlip = false;
+            _mixSetting = DrumsMixSetting.None;
             return instrument.ToNativeGameMode() switch
             {
                 GameMode.FourLaneDrums => LoadDrumsTrack(instrument, CreateFourLaneDrumNote, eliteDrumsFallback),
@@ -35,9 +32,9 @@ namespace YARG.Core.Chart
 
             var difficulties = new Dictionary<Difficulty, InstrumentDifficulty<DrumNote>>()
             {
-                { Difficulty.Beginner, LoadDifficulty(instrument, Difficulty.Beginner, beginnerNoteDelegate, HandleTextEvent) }, // No lanes on Beginner, so no final pass
-                { Difficulty.Easy, LoadDifficulty(instrument, Difficulty.Easy, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) }, // Drum lanes on Easy are possible in .chart, so we do need the final pass
-                { Difficulty.Medium, LoadDifficulty(instrument, Difficulty.Medium, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) }, // Drum lanes on Medium are possible in .chart, so we do need the final pass
+                { Difficulty.Beginner, LoadDifficulty(instrument, Difficulty.Beginner, beginnerNoteDelegate, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
+                { Difficulty.Easy, LoadDifficulty(instrument, Difficulty.Easy, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
+                { Difficulty.Medium, LoadDifficulty(instrument, Difficulty.Medium, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
                 { Difficulty.Hard, LoadDifficulty(instrument, Difficulty.Hard, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
                 { Difficulty.Expert, LoadDifficulty(instrument, Difficulty.Expert, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
                 { Difficulty.ExpertPlus, LoadDifficulty(instrument, Difficulty.ExpertPlus, createNote, HandleTextEvent, finalPassDelegate: DrumsFinalPass) },
@@ -127,7 +124,7 @@ namespace YARG.Core.Chart
 
             bool isDoubleKick = pad is FourLaneDrumPad.Kick && ((moonNote.flags & Flags.InstrumentPlus) != 0);
 
-            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, isDoubleKick);
+            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, isDoubleKick, GetStem(pad));
         }
 
         private DrumNote CreateFiveLaneDrumNote(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases, List<DrumNote> notes)
@@ -143,7 +140,7 @@ namespace YARG.Core.Chart
 
             bool isDoubleKick = pad is FiveLaneDrumPad.Kick && ((moonNote.flags & Flags.InstrumentPlus) != 0);
 
-            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, isDoubleKick);
+            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, isDoubleKick, GetStem(pad));
         }
 
         private DrumNote CreateFourLaneDrumBeginnerNote(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases, List<DrumNote> notes)
@@ -151,22 +148,75 @@ namespace YARG.Core.Chart
             const FourLaneDrumPad pad = FourLaneDrumPad.Wildcard;
             const DrumNoteType noteType = DrumNoteType.Neutral;
 
-            var generalFlags = GetGeneralFlags(moonNote, currentPhrases) & NO_LANE_FLAGS;
+            var generalFlags = GetGeneralFlags(moonNote, currentPhrases);
+
+            // Beginner is all the same note type, so trills become tremolos
+            if ((generalFlags & NoteFlags.Trill) != 0)
+            {
+                generalFlags &= ~NoteFlags.Trill;
+                generalFlags |= NoteFlags.Tremolo;
+            }
+
             var drumFlags = GetDrumNoteFlags(moonNote, currentPhrases);
 
             double time = _moonSong.TickToTime(moonNote.tick);
-            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, false);
+            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, false, GetStem(pad));
         }
 
         private DrumNote CreateFiveLaneDrumBeginnerNote(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases, List<DrumNote> notes)
         {
             const FiveLaneDrumPad pad = FiveLaneDrumPad.Wildcard;
             const DrumNoteType noteType = DrumNoteType.Neutral;
-            var generalFlags = GetGeneralFlags(moonNote, currentPhrases) & NO_LANE_FLAGS;
+            var generalFlags = GetGeneralFlags(moonNote, currentPhrases);
+
+            // Beginner is all the same note type, so trills become tremolos
+            if ((generalFlags & NoteFlags.Trill) != 0)
+            {
+                generalFlags &= ~NoteFlags.Trill;
+                generalFlags |= NoteFlags.Tremolo;
+            }
+
             var drumFlags = GetDrumNoteFlags(moonNote, currentPhrases);
 
             double time = _moonSong.TickToTime(moonNote.tick);
-            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, false);
+            return new DrumNote(pad, noteType, drumFlags, generalFlags, time, moonNote.tick, false, GetStem(pad));
+        }
+
+        private DrumStem GetStem(FourLaneDrumPad pad)
+        {
+            var swapRedYellow = IsDiscoStemFlipEnabled();
+            return pad switch
+            {
+                FourLaneDrumPad.Kick         => DrumStem.Kick,
+                FourLaneDrumPad.RedDrum      => swapRedYellow ? DrumStem.Else : DrumStem.Snare,
+                FourLaneDrumPad.YellowDrum   => swapRedYellow ? DrumStem.Snare : DrumStem.Toms,
+                FourLaneDrumPad.YellowCymbal => DrumStem.Else,
+                FourLaneDrumPad.BlueDrum     => DrumStem.Toms,
+                FourLaneDrumPad.GreenDrum    => DrumStem.Toms,
+                _                            => DrumStem.Else,
+            };
+        }
+
+        private DrumStem GetStem(FiveLaneDrumPad pad)
+        {
+            return pad switch
+            {
+                FiveLaneDrumPad.Kick   => DrumStem.Kick,
+                FiveLaneDrumPad.Red    => DrumStem.Snare,
+                FiveLaneDrumPad.Blue   => DrumStem.Toms,
+                FiveLaneDrumPad.Green  => DrumStem.Toms,
+                _                      => DrumStem.Else,
+            };
+        }
+
+        private bool IsDiscoStemFlipEnabled()
+        {
+            if (_mixSetting == DrumsMixSetting.DiscoNoFlip)
+            {
+                return true;
+            }
+
+            return _currentInstrument == Instrument.FourLaneDrums && _mixSetting == DrumsMixSetting.DiscoFlip;
         }
 
         private void HandleTextEvent(MoonText text)
@@ -186,7 +236,7 @@ namespace YARG.Core.Chart
             if (difficulty != currentDiff)
                 return;
 
-            _discoFlip = setting == DrumsMixSetting.DiscoFlip;
+            _mixSetting = setting;
         }
 
         // Left as an example of how to use phrase validation/replacement despite being no longer required
@@ -355,7 +405,7 @@ namespace YARG.Core.Chart
                 var flags = moonNote.flags;
 
                 // Disco flip
-                if (_discoFlip)
+                if (_mixSetting == DrumsMixSetting.DiscoFlip)
                 {
                     if (pad == FourLaneDrumPad.RedDrum)
                     {
@@ -418,9 +468,14 @@ namespace YARG.Core.Chart
 
         private DrumNoteFlags GetDrumNoteFlags(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases)
         {
-            // Can be populated later if additional note flags are added
             // Activation note marking is done within DrumsPlayer
-            return DrumNoteFlags.None;
+            var flags = DrumNoteFlags.None;
+            if ((moonNote.flags & MoonNote.Flags.ProDrums_Flam) != 0)
+            {
+                flags |= DrumNoteFlags.Flam;
+            }
+
+            return flags;
         }
 
         private InstrumentDifficulty<DrumNote> LoadFromEliteDrumsDownchartDifficulty(Instrument instrument,
@@ -437,6 +492,7 @@ namespace YARG.Core.Chart
         private static void DrumsFinalPass(InstrumentDifficulty<DrumNote> chart)
         {
             var noteIndex = 0;
+            var beginner = chart.Difficulty is Difficulty.Beginner;
 
             // All we're here to do is assemble lane phrases, so if there aren't any notes or phrases, then we have nothing to do
             if (chart.Phrases.Count == 0 || chart.Notes.Count == 0)
@@ -449,34 +505,102 @@ namespace YARG.Core.Chart
             {
                 var phrase = chart.Phrases[phraseIndex];
 
-                if (phrase.Type is not (PhraseType.TremoloLane or PhraseType.TrillLane))
+                if (phrase.Type is not (PhraseType.TremoloLane or PhraseType.TrillLane or PhraseType.KickLane))
                 {
                     continue;
                 }
                 
-
-                var notesInPhrase = GetNotesInLanePhrase(chart.Phrases, phraseIndex, chart.Notes, noteIndex, out noteIndex);
+                var notesInPhrase = GetNotesInLanePhrase(chart.Phrases, phraseIndex, chart.Notes, noteIndex, out noteIndex, true);
 
                 var fourLane = chart.Instrument is Instrument.FourLaneDrums or Instrument.ProDrums;
 
                 List<DrumNote> laneNotes;
 
-                switch (phrase.Type)
+                if (beginner)
                 {
-                    case PhraseType.TremoloLane:
-                        laneNotes = GetDrumTremoloNotes(notesInPhrase, fourLane);
-                        break;
-                    case PhraseType.TrillLane:
-                        laneNotes = GetDrumTrillNotes(notesInPhrase, fourLane);
-                        break;
-                    default:
-                        throw new ArgumentOutOfRangeException("Unreachable.");
+                    // Everything is a tremolo in Beginner, because it's all wildcards
+                    laneNotes = GetDrumTremoloNotes(notesInPhrase, fourLane);
+                }
+                else
+                {
+                    switch (phrase.Type)
+                    {
+                        case PhraseType.TremoloLane:
+                            laneNotes = GetDrumTremoloNotes(notesInPhrase, fourLane);
+                            break;
+                        case PhraseType.TrillLane:
+                            laneNotes = GetDrumTrillNotes(notesInPhrase, fourLane);
+                            break;
+                        case PhraseType.KickLane:
+                            laneNotes = GetKickLaneNotes(notesInPhrase, fourLane);
+                            break;
+                        default:
+                            throw new ArgumentOutOfRangeException("Unreachable.");
+                    }
                 }
 
                 if (laneNotes.Count > 0)
                 {
-                    laneNotes[0].ActivateFlag(NoteFlags.LaneStart);
-                    laneNotes[^1].ActivateFlag(NoteFlags.LaneEnd);
+                    if (phrase.Type is PhraseType.KickLane)
+                    {
+                        laneNotes[0].ActivateFlag(DrumNoteFlags.KickLaneStart);
+                        laneNotes[^1].ActivateFlag(DrumNoteFlags.KickLaneEnd);
+                    }
+                    else
+                    {
+                        laneNotes[0].ActivateFlag(NoteFlags.LaneStart);
+                        laneNotes[^1].ActivateFlag(NoteFlags.LaneEnd);
+                    }
+                }
+            }
+
+            if (chart.Difficulty is Difficulty.Beginner)
+            {
+                // Convert KickLaneStart and KickLaneEnd to (wildcard) LaneStart and LaneEnd, and remove redundant
+                // start/end flags that result from overlapping lanes
+
+                var inRegularLane = false;
+                var inKickLane = false;
+
+                foreach (var note in chart.Notes)
+                {
+                    if (note.IsLaneStart)
+                    {
+                        inRegularLane = true;
+                        if (inKickLane)
+                        {
+                            note.ClearFlag(NoteFlags.LaneStart);
+                        }
+                        
+                    }
+                    if (note.IsKickLaneStart)
+                    {
+                        inKickLane = true;
+                        note.ClearFlag(DrumNoteFlags.KickLaneStart);
+                        if (!inRegularLane)
+                        {
+                            note.ActivateFlag(NoteFlags.LaneStart);
+                        }
+                    }
+
+                    if (note.IsLaneEnd)
+                    {
+                        inRegularLane = false;
+                        if (inKickLane)
+                        {
+                            note.ClearFlag(NoteFlags.LaneEnd);
+                        }
+                    }
+
+                    if (note.IsKickLaneEnd)
+                    {
+                        inKickLane = false;
+                        note.ClearFlag(DrumNoteFlags.KickLaneEnd);
+                        if (!inRegularLane)
+                        {
+                            note.ActivateFlag(NoteFlags.LaneEnd);
+                        }
+                    }
                 }
             }
         }
@@ -830,6 +954,45 @@ namespace YARG.Core.Chart
             // If we're here, we never found a valid third hit (presumably because the phrase was nothing but kicks after the second
             // pad); // not a valid trill
             return null;
+        }
+
+        // Isolates all of the kicks inside a kick lane phrase
+        //
+        // If there are more than 1, activates the KickLane flag on each of them and returns the list of kicks. DrumsFinalPass will
+        // assign the KickLaneStart and KickLaneEnd flags
+        //
+        // If there are 0 or 1, activates nothing and returns an empty list (not a valid kick lane)
+        private static List<DrumNote> GetKickLaneNotes(List<DrumNote> notesInPhrase, bool fourLane)
+        {
+            List<DrumNote> kickLaneNotes = new();
+
+            var kickPad = fourLane ? (int) FourLaneDrumPad.Kick : (int) FiveLaneDrumPad.Kick;
+
+            for (var i = 0; i < notesInPhrase.Count; i++)
+            {
+                var note = notesInPhrase[i];
+
+                foreach (var child in note.AllNotes)
+                {
+                    if (child.Pad == kickPad)
+                    {
+                        kickLaneNotes.Add(child);
+                    }
+                }
+            }
+
+            // If more than one kick is in the lane, then this is a valid kick lane. Mark the notes and return them
+            if (kickLaneNotes.Count > 1)
+            {
+                foreach (var kickLaneNote in kickLaneNotes)
+                {
+                    kickLaneNote.ActivateFlag(DrumNoteFlags.KickLane);
+                }
+                return kickLaneNotes;
+            }
+
+            // If this contains 0-1 kick(s), then this is not a valid kick lane. Activate nothing and just return an empty list
+            return new();
         }
     }
 }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace YARG.Core.IO
 {
@@ -19,7 +20,8 @@ namespace YARG.Core.IO
             {"PART RHYTHM GHL",      MidiTrackType.Rhythm_6},
             {"PART GUITAR COOP",     MidiTrackType.Coop_5},
             {"PART GUITAR COOP GHL", MidiTrackType.Coop_6},
-            {"PART KEYS",            MidiTrackType.Keys},
+            {"PART KEYS",            MidiTrackType.Keys_5},
+            {"PART KEYS GHL",        MidiTrackType.Keys_6},
             {"PART DRUMS",           MidiTrackType.Drums},
             {"PART ELITE_DRUMS",     MidiTrackType.EliteDrums},
             {"PART VOCALS",          MidiTrackType.Vocals},
@@ -92,18 +94,28 @@ namespace YARG.Core.IO
         public bool FindTrackName(out TextSpan trackname)
         {
             trackname = TextSpan.Empty;
+            var recognizedTrackName = TextSpan.Empty;
             var stats = default(MidiStats);
             while (ParseEvent(ref stats) && _tickPosition == 0)
             {
                 if (stats.Type == MidiEventType.Text_TrackName)
                 {
                     var ev = ExtractTextOrSysEx();
-                    if (!trackname.IsEmpty && !trackname.SequenceEqual(in ev))
+                    if (trackname.IsEmpty)
                     {
-                        return false;
+                        trackname = ev;
                     }
-                    trackname = ev;
+                    if (recognizedTrackName.IsEmpty &&
+                        TRACKNAMES.ContainsKey(ev.GetString(Encoding.ASCII)))
+                    {
+                        recognizedTrackName = ev;
+                    }
                 }
+            }
+
+            if (!recognizedTrackName.IsEmpty)
+            {
+                trackname = recognizedTrackName;
             }
 
             _trackPosition = 0;
@@ -117,6 +129,12 @@ namespace YARG.Core.IO
 
         public bool ParseEvent(ref MidiStats stats)
         {
+            // A track without an end of track event ends with its chunk
+            if (_trackPosition == _length)
+            {
+                return false;
+            }
+
             _tickPosition += ReadVLQ();
             if (_trackPosition == _length)
             {
@@ -250,7 +268,8 @@ namespace YARG.Core.IO
         Rhythm_6,
         Coop_5,
         Coop_6,
-        Keys,
+        Keys_5,
+        Keys_6,
         Drums,
         EliteDrums,
         Vocals,

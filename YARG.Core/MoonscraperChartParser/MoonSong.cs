@@ -14,6 +14,12 @@ namespace MoonscraperChartEditor.Song
         public uint resolution => syncTrack.Resolution;
         public uint hopoThreshold;
 
+        /// <summary>
+        /// Matches scan-chart's MIDI-only natural HOPO compatibility exception:
+        /// a single note contained in the previous chord is a strum for .mid, but not for .chart.
+        /// </summary>
+        public bool UsesMidiNaturalHopoSubsetException;
+
         // Charts
         private readonly MoonChart[] charts;
 
@@ -291,6 +297,7 @@ namespace MoonscraperChartEditor.Song
                 case MoonInstrument.GHLiveBass:
                 case MoonInstrument.GHLiveRhythm:
                 case MoonInstrument.GHLiveCoop:
+                case MoonInstrument.GHLiveKeys:
                     return MoonChart.GameMode.GHLGuitar;
 
                 case MoonInstrument.ProGuitar_17Fret:
@@ -336,6 +343,7 @@ namespace MoonscraperChartEditor.Song
             GHLiveBass,
             GHLiveRhythm,
             GHLiveCoop,
+            GHLiveKeys,
             ProGuitar_17Fret,
             ProGuitar_22Fret,
             ProBass_17Fret,

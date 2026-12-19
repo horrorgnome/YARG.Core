@@ -29,6 +29,12 @@ namespace YARG.Core.Chart
         // .mid format uses exclusive boundaries. Other formats should set this based on their own spec.
         private bool _inclusiveSoloBoundary;
 
+        // Set only by LoadUltraStar. Gates the ChildNotes slide-child walk in FixLyricLengths,
+        // which only UltraStar's flattened pitch-slide chains need (see MoonSongLoader.Vocals.cs).
+        private bool _matchSlideChildrenByExactTick;
+
+        public bool SoloSectionLengthIncludesTerminalTick => _inclusiveSoloBoundary;
+
         private GameMode _currentMode;
         private Instrument _currentInstrument;
         private Difficulty _currentDifficulty;
@@ -240,6 +246,7 @@ namespace YARG.Core.Chart
                     MoonPhrase.Type.Coda                => PhraseType.Coda,
 
                     MoonPhrase.Type.ProDrums_Activation => PhraseType.DrumFill,
+                    MoonPhrase.Type.ProDrums_KickLane   => PhraseType.KickLane,
 
                     MoonPhrase.Type.ProKeys_RangeShift0 => PhraseType.ProKeys_RangeShift0,
                     MoonPhrase.Type.ProKeys_RangeShift1 => PhraseType.ProKeys_RangeShift1,
@@ -259,7 +266,8 @@ namespace YARG.Core.Chart
                 }
 
                 double time = _moonSong.TickToTime(moonPhrase.tick);
-                var newPhrase = new Phrase(phraseType.Value, time, GetLengthInTime(moonPhrase), moonPhrase.tick, moonPhrase.length);
+                var newPhrase = new Phrase(phraseType.Value, time, GetLengthInTime(moonPhrase), moonPhrase.tick, moonPhrase.length,
+                    moonPhrase.ConvertedFromDrumFill);
 
                 if (validatePhrase == null)
                 {
@@ -506,7 +514,7 @@ namespace YARG.Core.Chart
             GameMode.ProGuitar => MoonChart.GameMode.ProGuitar,
             GameMode.ProKeys => MoonChart.GameMode.ProKeys,
 
-            GameMode.Vocals => MoonChart.GameMode.Vocals,
+            GameMode.Vocals or GameMode.PartyVocals => MoonChart.GameMode.Vocals,
 
             _ => throw new NotImplementedException($"Unhandled game mode {mode}!")
         };
@@ -520,9 +528,10 @@ namespace YARG.Core.Chart
             Instrument.Keys               => MoonSong.MoonInstrument.Keys,
 
             Instrument.SixFretGuitar     => MoonSong.MoonInstrument.GHLiveGuitar,
-            Instrument.SixFretCoopGuitar => MoonSong.MoonInstrument.GHLiveBass,
-            Instrument.SixFretBass       => MoonSong.MoonInstrument.GHLiveRhythm,
-            Instrument.SixFretRhythm     => MoonSong.MoonInstrument.GHLiveCoop,
+            Instrument.SixFretCoopGuitar => MoonSong.MoonInstrument.GHLiveCoop,
+            Instrument.SixFretBass       => MoonSong.MoonInstrument.GHLiveBass,
+            Instrument.SixFretRhythm     => MoonSong.MoonInstrument.GHLiveRhythm,
+            Instrument.SixLaneKeys       => MoonSong.MoonInstrument.GHLiveKeys,
 
             Instrument.FourLaneDrums or
             Instrument.FiveLaneDrums or
@@ -554,7 +563,7 @@ namespace YARG.Core.Chart
             _ => throw new InvalidOperationException($"Invalid difficulty {difficulty}!")
         };
 
-        private static List<TNote> GetNotesInLanePhrase<TNote>(List<Phrase> phrases, int phraseIndex, List<TNote> allNotes, int startingIndex, out int nextIndex) where TNote : Note<TNote>
+        private static List<TNote> GetNotesInLanePhrase<TNote>(List<Phrase> phrases, int phraseIndex, List<TNote> allNotes, int startingIndex, out int nextIndex, bool lanesCanOverlap) where TNote : Note<TNote>
         {
             var phrase = phrases[phraseIndex];
 
@@ -603,7 +612,14 @@ namespace YARG.Core.Chart
                     break;
                 }
 
-                nextIndex = i + 1; // This is where the next GetNotesInPhrase call will start iterating from, so we don't waste time rescanning earlier notes again
+                if (!lanesCanOverlap)
+                {
+                    // This is where the next GetNotesInPhrase call will start iterating from
+                    // If lanes are strictly nonoverlapping, then we can start iterating from where we left off with this lane
+                    // If lanes can overlap (e.g. kick lanes vs. hand lanes on drums), then we have to double back and recheck the notes, so don't set the nextIndex
+                    nextIndex = i + 1;
+                }
+
                 notesInPhrase.Add(note);
             }
 

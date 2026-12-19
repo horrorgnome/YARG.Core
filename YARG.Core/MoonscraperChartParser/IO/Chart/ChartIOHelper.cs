@@ -17,6 +17,7 @@ namespace MoonscraperChartEditor.Song.IO
         public const int NOTE_OFFSET_INSTRUMENT_PLUS = 32;
         public const int NOTE_OFFSET_DRUMS_ACCENT = 33;
         public const int NOTE_OFFSET_DRUMS_GHOST = 39;
+        public const int NOTE_DRUMS_FLAM = 109;
 
         public const int PHRASE_VERSUS_PLAYER_1 = 0;
         public const int PHRASE_VERSUS_PLAYER_2 = 1;
@@ -24,6 +25,7 @@ namespace MoonscraperChartEditor.Song.IO
         public const int PHRASE_DRUM_FILL = 64;
         public const int PHRASE_TREMOLO_LANE = 65;
         public const int PHRASE_TRILL_LANE = 66;
+        public const int PHRASE_KICK_LANE = 67;
 
         public static readonly Dictionary<int, int> GuitarNoteNumLookup = new()
         {
@@ -95,6 +97,7 @@ namespace MoonscraperChartEditor.Song.IO
             { "GHLBass",        MoonSong.MoonInstrument.GHLiveBass },
             { "GHLRhythm",      MoonSong.MoonInstrument.GHLiveRhythm },
             { "GHLCoop",        MoonSong.MoonInstrument.GHLiveCoop },
+            { "GHLKeys",        MoonSong.MoonInstrument.GHLiveKeys }
         };
     }
 }

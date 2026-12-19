@@ -30,9 +30,12 @@ namespace YARG.Core
 
         // 15-19: Vocals
         Vocals = 15,
+        PartyVocals = 16,
 
         // 20-24: Other
         // Dj = 20,
+
+        Menu = byte.MaxValue, // 255
     }
 
     /// <summary>
@@ -53,6 +56,7 @@ namespace YARG.Core
         SixFretBass = 11,
         SixFretRhythm = 12,
         SixFretCoopGuitar = 13,
+        SixLaneKeys = 14,
 
         // 20-29: Drums
         FourLaneDrums = 20,
@@ -71,6 +75,7 @@ namespace YARG.Core
         // 40-49: Vocals
         Vocals = 40,
         Harmony = 41,
+        PartyVocals = 42,
 
         // 50-59: DJ
         // DjSingle = 50,
@@ -161,8 +166,41 @@ namespace YARG.Core
         Orange          = 14
     }
 
+    public enum PartyVocalsChartPreference : byte
+    {
+        Harmony = 0,
+        Solo = 1
+    }
+
     public static class ChartEnumExtensions
     {
+        /// <summary>
+        /// Maps a 6-fret instrument to its 5-fret equivalent for chart fallback.
+        /// When a 6-fret chart is not available, the corresponding 5-fret chart
+        /// can be used instead since fret values map 1:1 (Green=1→Black1=1, etc.).
+        /// </summary>
+        public static Instrument ToFiveFretEquivalent(this Instrument instrument)
+        {
+            return instrument switch
+            {
+                Instrument.SixFretGuitar     => Instrument.FiveFretGuitar,
+                Instrument.SixFretBass       => Instrument.FiveFretBass,
+                Instrument.SixFretRhythm     => Instrument.FiveFretRhythm,
+                Instrument.SixFretCoopGuitar => Instrument.FiveFretCoopGuitar,
+                Instrument.SixLaneKeys       => Instrument.Keys,
+                _ => instrument
+            };
+        }
+
+        /// <summary>
+        /// Checks if an instrument is a 6-fret guitar variant.
+        /// </summary>
+        public static bool IsSixFret(this Instrument instrument)
+        {
+            return instrument is Instrument.SixFretGuitar or Instrument.SixFretBass
+                or Instrument.SixFretRhythm or Instrument.SixFretCoopGuitar or Instrument.SixLaneKeys;
+        }
+
         public static GameMode ToNativeGameMode(this Instrument instrument)
         {
             return instrument switch
@@ -176,7 +214,9 @@ namespace YARG.Core
                 Instrument.SixFretGuitar or
                 Instrument.SixFretBass or
                 Instrument.SixFretRhythm or
-                Instrument.SixFretCoopGuitar => GameMode.SixFretGuitar,
+                Instrument.SixFretCoopGuitar or
+                // TODO: When 6L keys is implemented, move it to its own game mode
+                Instrument.SixLaneKeys => GameMode.SixFretGuitar,
 
                 Instrument.FourLaneDrums or
                 Instrument.ProDrums => GameMode.FourLaneDrums,
@@ -194,6 +234,7 @@ namespace YARG.Core
 
                 Instrument.Vocals or
                 Instrument.Harmony => GameMode.Vocals,
+                Instrument.PartyVocals => GameMode.PartyVocals,
 
                 // Instrument.DjSingle => GameMode.Dj,
                 // Instrument.DjDouble => GameMode.Dj,
@@ -220,6 +261,13 @@ namespace YARG.Core
                     Instrument.SixFretBass,
                     Instrument.SixFretRhythm,
                     Instrument.SixFretCoopGuitar,
+                    Instrument.SixLaneKeys,
+                    // 5F is playable on 6F through the magical power of conversions
+                    Instrument.FiveFretGuitar,
+                    Instrument.FiveFretBass,
+                    Instrument.FiveFretRhythm,
+                    Instrument.FiveFretCoopGuitar,
+                    Instrument.Keys,
                 },
                 GameMode.FourLaneDrums => new[]
                 {
@@ -248,15 +296,18 @@ namespace YARG.Core
                 {
                     Instrument.ProKeys,
                     Instrument.Keys,
+                    // Instrument.SixLaneKeys, TODO: Not yet implemented; needs 6L Keys player support
                     Instrument.FiveFretGuitar,
                     Instrument.FiveFretBass,
                     Instrument.FiveFretRhythm,
                     Instrument.FiveFretCoopGuitar
                 },
+                GameMode.PartyVocals => new[] { Instrument.PartyVocals },
                 GameMode.Vocals => new[]
                 {
                     Instrument.Vocals,
-                    Instrument.Harmony
+                    Instrument.Harmony,
+                    Instrument.PartyVocals
                 },
                 // GameMode.Dj             => new[]
                 // {
@@ -282,6 +333,20 @@ namespace YARG.Core
                         Instrument.ProDrums,
                         //Instrument.EliteDrums,
                     },
+                GameMode.SixFretGuitar => new[]
+                {
+                    Instrument.SixFretGuitar,
+                    Instrument.SixFretBass,
+                    Instrument.SixFretRhythm,
+                    Instrument.SixFretCoopGuitar,
+                    Instrument.SixLaneKeys,
+                    // Allow selecting 5-fret tracks in 6-fret mode (pro keys pattern)
+                    Instrument.FiveFretGuitar,
+                    Instrument.FiveFretBass,
+                    Instrument.FiveFretRhythm,
+                    Instrument.FiveFretCoopGuitar,
+                    Instrument.Keys
+                },
                 _  => PossibleInstruments(gameMode)
             };
         }

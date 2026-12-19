@@ -40,6 +40,20 @@ namespace MoonscraperChartEditor.Song.IO
             public uint length;
         }
 
+        private readonly struct ChartLine
+        {
+            public readonly uint Tick;
+            public readonly int Order;
+            public readonly string Line;
+
+            public ChartLine(uint tick, int order, string line)
+            {
+                Tick = tick;
+                Order = order;
+                Line = line;
+            }
+        }
+
         private struct NoteProcessParams
         {
             public MoonChart                chart;
@@ -107,6 +121,27 @@ namespace MoonscraperChartEditor.Song.IO
             }
         }
 
+        private static bool TryParseTick(ReadOnlySpan<char> text, out uint tick)
+        {
+            tick = 0;
+            if (text.IsEmpty)
+            {
+                return false;
+            }
+
+            foreach (char character in text)
+            {
+                if (character is < '0' or > '9')
+                {
+                    return false;
+                }
+
+                tick = tick * 10 + (uint) (character - '0');
+            }
+
+            return true;
+        }
+
         private const uint DEFAULT_RESOLUTION = 192;
         public static MoonSong ReadFromText(ref ParseSettings settings, ReadOnlySpan<char> chartText)
         {
@@ -139,10 +174,23 @@ namespace MoonscraperChartEditor.Song.IO
             ExpectSection(chartText, ref textIndex, ChartIOHelper.SECTION_SYNC_TRACK, out sectionBody);
             SubmitDataSync(song, sectionBody);
 
+            // The drum type as given, before the drums sections decide one
+            var drumsType = settings.DrumsType;
+            bool cymbalMarker = false;
+
             // Parse instrument tracks
             while (GetNextSection(chartText, ref textIndex, out var sectionName, out sectionBody))
             {
-                SubmitChartData(ref settings, song, sectionName, sectionBody);
+                SubmitChartData(ref settings, song, sectionName, sectionBody, ref cymbalMarker);
+            }
+
+            // A cymbal marker in any drums section makes the drums pro, unless they were given as five lane
+            if (drumsType is not DrumsType.FiveLane && cymbalMarker)
+            {
+                foreach (var difficulty in EnumExtensions<MoonSong.Difficulty>.Values)
+                {
+                    song.GetChart(MoonSong.MoonInstrument.Drums, difficulty).ResolveProDrumsGreenNotes();
+                }
             }
 
             return song;
@@ -266,7 +314,7 @@ namespace MoonscraperChartEditor.Song.IO
         }
 
         private static void SubmitChartData(ref ParseSettings settings, MoonSong song, ReadOnlySpan<char> sectionName,
-            AsciiTrimSplitter sectionLines)
+            AsciiTrimSplitter sectionLines, ref bool cymbalMarker)
         {
             if (sectionName.Equals(ChartIOHelper.SECTION_EVENTS, StringComparison.Ordinal))
             {
@@ -285,7 +333,7 @@ namespace MoonscraperChartEditor.Song.IO
                     if (!sectionName.EndsWith(instrumentName, StringComparison.Ordinal)) continue;
 
                     YargLogger.LogFormatDebug("Loading data for {0} {1}", difficulty, instrument);
-                    LoadChart(ref settings, song, sectionLines, instrument, difficulty);
+                    LoadChart(ref settings, song, sectionLines, instrument, difficulty, ref cymbalMarker);
                     break;
                 }
 
@@ -422,7 +470,7 @@ namespace MoonscraperChartEditor.Song.IO
         #endregion
 
         private static void LoadChart(ref ParseSettings settings, MoonSong song, AsciiTrimSplitter sectionLines,
-            MoonSong.MoonInstrument instrument, MoonSong.Difficulty difficulty)
+            MoonSong.MoonInstrument instrument, MoonSong.Difficulty difficulty, ref bool cymbalMarker)
         {
             var chart = song.GetChart(instrument, difficulty);
             var gameMode = chart.gameMode;
@@ -444,20 +492,47 @@ namespace MoonscraperChartEditor.Song.IO
 
             try
             {
-                uint prevTick = 0;
-                // Load notes, collect flags
+                var sortedLines = new List<ChartLine>();
+                int order = 0;
                 foreach (var line in sectionLines)
+                {
+                    var trimmed = line.Trim();
+                    if (trimmed.IsEmpty) continue;
+
+                    try
+                    {
+                        var tickText = trimmed.SplitOnceTrimmed('=', out _);
+                        if (!TryParseTick(tickText, out var tick))
+                        {
+                            throw new Exception("Invalid tick value");
+                        }
+
+                        sortedLines.Add(new ChartLine(tick, order++, trimmed.ToString()));
+                    }
+                    catch (Exception e)
+                    {
+                        YargLogger.LogException(e, $"Error parsing .chart line '{trimmed.ToString()}'!");
+                    }
+                }
+
+                sortedLines.Sort((left, right) =>
+                {
+                    int tickCompare = left.Tick.CompareTo(right.Tick);
+                    return tickCompare != 0 ? tickCompare : left.Order.CompareTo(right.Order);
+                });
+
+                // Load notes, collect flags
+                foreach (var sortedLine in sortedLines)
                 {
                     try
                     {
+                        var line = sortedLine.Line;
+
                         // Split on the equals sign
                         var tickText = line.SplitOnceTrimmed('=', out var remaining);
 
                         // Get tick
-                        uint tick = (uint) FastInt32Parse(tickText);
-
-                        if (prevTick > tick) throw new Exception("Tick value not in ascending order");
-                        prevTick = tick;
+                        uint tick = sortedLine.Tick;
 
                         // Get event type
                         char typeCode = remaining.GetNextWord(out remaining)[0];
@@ -472,6 +547,13 @@ namespace MoonscraperChartEditor.Song.IO
 
                                 var noteLengthText = remaining.GetNextWord(out remaining);
                                 uint noteLength = (uint) FastInt32Parse(noteLengthText);
+
+                                // A cymbal marker makes the drums pro, even on a tick without its note
+                                if (gameMode == MoonChart.GameMode.Drums && noteType is >= ChartIOHelper.NOTE_OFFSET_PRO_DRUMS + 2
+                                    and <= ChartIOHelper.NOTE_OFFSET_PRO_DRUMS + 4)
+                                {
+                                    cymbalMarker = true;
+                                }
 
                                 // Process the note
                                 if (noteProcessDict.TryGetValue(noteType, out var processFn))
@@ -526,7 +608,7 @@ namespace MoonscraperChartEditor.Song.IO
                     }
                     catch (Exception e)
                     {
-                        YargLogger.LogException(e, $"Error parsing .chart line '{line.ToString()}'!");
+                        YargLogger.LogException(e, $"Error parsing .chart line '{sortedLine.Line}'!");
                     }
                 }
 

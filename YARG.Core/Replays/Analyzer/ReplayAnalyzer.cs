@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using YARG.Core.Chart;
@@ -10,7 +10,6 @@ using YARG.Core.Engine.Guitar.Engines;
 using YARG.Core.Engine.Keys.Engines;
 using YARG.Core.Engine.Keys;
 using YARG.Core.Engine.Vocals;
-using YARG.Core.Engine.Vocals.Engines;
 using YARG.Core.Game;
 using YARG.Core.Logging;
 using Cysharp.Text;
@@ -58,6 +57,12 @@ namespace YARG.Core.Replays.Analyzer
         {
             var analyzer = new ReplayAnalyzer(chart, info, data, fps, frameNum);
             return analyzer.Analyze();
+        }
+
+        internal static AnalysisResult[] AnalyzeReplay(SongChart chart, ReplayInfo info, ReplayData data,
+            IReadOnlyList<double> updateTimes)
+        {
+            return new ReplayAnalyzer(chart, info, data, 0, -1).Analyze(updateTimes);
         }
 
         public static string PrintStatDifferences(BaseStats originalStats, BaseStats resultStats)
@@ -148,7 +153,7 @@ namespace YARG.Core.Replays.Analyzer
             return sb.ToString();
         }
 
-        private AnalysisResult[] Analyze()
+        private AnalysisResult[] Analyze(IReadOnlyList<double>? updateTimes = null)
         {
             var frames = new List<ReplayFrame>();
             for (int i = 0; i < _replayData.Frames.Length; i++)
@@ -156,11 +161,11 @@ namespace YARG.Core.Replays.Analyzer
                 frames.Add(_replayData.Frames[i]);
             }
 
-            var replayResults = RunFrames(frames);
+            var replayResults = RunFrames(frames, updateTimes);
             return replayResults.ToArray();
         }
 
-        private List<AnalysisResult> RunFrames(List<ReplayFrame> frames)
+        private List<AnalysisResult> RunFrames(List<ReplayFrame> frames, IReadOnlyList<double>? updateTimes)
         {
             var engines = new List<BaseEngine>();
             var manager = new EngineManager();
@@ -168,11 +173,22 @@ namespace YARG.Core.Replays.Analyzer
             var results = new List<AnalysisResult>();
             foreach (var frame in frames)
             {
-                var engine = CreateEngine(frame.Profile, frame.EngineParameters);
+                BaseEngine engine;
+                if (frame.Profile.GameMode is GameMode.Vocals or GameMode.PartyVocals)
+                {
+                    var session = VocalReplaySessionResolver.Resolve(_chart, _replayInfo, frame);
+                    var vocal = VocalEngineFactory.Create(_chart, frame.Profile, session,
+                        (VocalsEngineParameters) frame.EngineParameters, VocalEngineConsumer.Analyzer);
+                    var rockMeter = _replayData.GetRockMeterPreset(frame.Profile.RockMeterPreset) ?? RockMeterPreset.Normal;
+                    engine = vocal.Engine;
+                    manager.Register(vocal.Engine, vocal.RegistrationTrack, vocal.RegistrationIndex, _chart, rockMeter);
+                }
+                else
+                {
+                    engine = CreateEngine(frame.Profile, frame.EngineParameters);
+                    RegisterEngine(frame.Profile, engine, manager, frame);
+                }
                 engines.Add(engine);
-
-                // TODO: Implement support for custom RockMeterPresets in replays
-                manager.Register(engine, frame.Profile.CurrentInstrument, _chart, RockMeterPreset.Normal);
                 engine.SetSpeed(frame.EngineParameters.SongSpeed);
                 engine.Reset();
 
@@ -187,10 +203,12 @@ namespace YARG.Core.Replays.Analyzer
                 }
             }
 
+            manager.InitializeHappiness(_replayData.NoFail);
+
             // Seems like a sensible default?
             _fps = _fps > 0 ? _fps : 60;
             int[] currentInput = new int[engines.Count];
-            foreach (var time in GenerateFrameTimes(-2, maxTime))
+            foreach (var time in updateTimes ?? GenerateFrameTimes(-2, maxTime))
             {
                 for (var i = 0;i < engines.Count; i++) {
                     for (; currentInput[i] < frames[i].Inputs.Length; currentInput[i]++)
@@ -223,6 +241,65 @@ namespace YARG.Core.Replays.Analyzer
             return results;
         }
 
+        private void RegisterEngine(YargProfile profile, BaseEngine engine, EngineManager manager, ReplayFrame frame)
+        {
+            var rockMeterPreset = _replayData.GetRockMeterPreset(frame.Profile.RockMeterPreset)
+                ?? RockMeterPreset.Normal;
+            switch (frame.Profile.GameMode)
+            {
+                case GameMode.FiveFretGuitar:
+                {
+                    var notes = _chart.GetFiveFretTrack(frame.Profile.CurrentInstrument)
+                        .GetDifficulty(frame.Profile.CurrentDifficulty).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    // TODO: Implement support for custom RockMeterPresets in replays
+                    manager.Register((GuitarEngine)engine, notes, _chart, rockMeterPreset);
+                    break;
+                }
+                case GameMode.SixFretGuitar:
+                {
+                    // Must match gameplay note selection (GetSixFretPlayableDifficulty) or replays fail verification
+                    var notes = _chart.GetSixFretPlayableDifficulty(frame.Profile.CurrentInstrument,
+                        frame.Profile.CurrentDifficulty, frame.Profile.LeftyFlip).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    manager.Register((GuitarEngine)engine, notes, _chart, rockMeterPreset);
+                    break;
+                }
+                case GameMode.FourLaneDrums:
+                case GameMode.FiveLaneDrums:
+                case GameMode.EliteDrums:
+                {
+                    var notes = _chart.GetDrumsTrack(profile.CurrentInstrument)
+                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    // TODO: Implement support for custom RockMeterPresets in replays
+                    manager.Register((DrumsEngine)engine, notes, _chart, rockMeterPreset);
+                    break;
+                }
+                case GameMode.ProKeys:
+                {
+                    if (profile.CurrentInstrument is Instrument.ProKeys) // Pro Keys
+                    {
+                        // Reset the notes
+                        var notes = _chart.ProKeys.GetDifficulty(profile.CurrentDifficulty).Clone();
+                        profile.ApplyModifiers(notes, _chart.SyncTrack);
+                        // TODO: Implement support for custom RockMeterPresets in replays
+                        manager.Register((ProKeysEngine)engine, notes, _chart, rockMeterPreset);
+                        break;
+                    }
+
+                    // Five-Lane Keys
+                    var fiveLaneNotes = _chart.GetFiveFretTrack(profile.CurrentInstrument)
+                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    profile.ApplyModifiers(fiveLaneNotes, _chart.SyncTrack);
+                    manager.Register((FiveLaneKeysEngine)engine, fiveLaneNotes, _chart, rockMeterPreset);
+                    break;
+                }
+                default:
+                    throw new InvalidOperationException("Game mode not configured!");
+            }
+        }
+
         private BaseEngine CreateEngine(YargProfile profile, BaseEngineParameters parameters)
         {
             switch (profile.GameMode)
@@ -243,6 +320,26 @@ namespace YARG.Core.Replays.Analyzer
 
                     // Create engine
                     return new YargFiveFretGuitarEngine(
+                        notes,
+                        _chart.SyncTrack,
+                        (GuitarEngineParameters) parameters,
+                        profile.IsBot);
+                }
+                case GameMode.SixFretGuitar:
+                {
+                    // Must match gameplay note selection (GetSixFretPlayableDifficulty) or replays fail verification
+                    var notes = _chart.GetSixFretPlayableDifficulty(profile.CurrentInstrument,
+                        profile.CurrentDifficulty, profile.LeftyFlip).Clone();
+                    profile.ApplyModifiers(notes, _chart.SyncTrack);
+                    foreach (var note in notes.Notes)
+                    {
+                        foreach (var subNote in note.AllNotes)
+                        {
+                            subNote.ResetNoteState();
+                        }
+                    }
+
+                    return new YargSixFretGuitarEngine(
                         notes,
                         _chart.SyncTrack,
                         (GuitarEngineParameters) parameters,
@@ -314,21 +411,6 @@ namespace YARG.Core.Replays.Analyzer
                         fiveLaneNotes,
                         _chart.SyncTrack,
                         (KeysEngineParameters) parameters,
-                        profile.IsBot);
-                }
-                case GameMode.Vocals:
-                {
-                    // Get the notes
-                    var notes = _chart.GetVocalsTrack(profile.CurrentInstrument)
-                        .Parts[profile.HarmonyIndex].Clone();
-                    profile.ApplyVocalModifiers(notes);
-
-                    // Create engine
-                    return new YargVocalsEngine(
-                        // hate the double-clone lol but for now it'll be fine
-                        notes.CloneAsInstrumentDifficulty(),
-                        _chart.SyncTrack,
-                        (VocalsEngineParameters) parameters,
                         profile.IsBot);
                 }
                 default:
@@ -425,6 +507,7 @@ namespace YARG.Core.Replays.Analyzer
             FormatStat("Activation count", original.StarPowerActivationCount, result.StarPowerActivationCount);
             // FormatStat("Total bars filled", original.TotalStarPowerBarsFilled, result.TotalStarPowerBarsFilled);
             FormatStat("Ended with SP active", original.IsStarPowerActive, result.IsStarPowerActive);
+            FormatStat("Times SP used to revive", original.StarPowerRevives, result.StarPowerRevives);
 
             builder.AppendLine();
 

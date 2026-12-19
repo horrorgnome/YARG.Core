@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using YARG.Core.IO;
+using YARG.Core.IO.Voc;
 using YARG.Core.Logging;
 using YARG.Core.Parsing;
 using YARG.Core.Song;
@@ -518,29 +518,88 @@ namespace YARG.Core.Chart
             songChart.VenueTrack.CameraCuts.AddRange(miloVenue.CameraCuts);
             songChart.VenueTrack.PostProcessing.AddRange(miloVenue.PostProcessingEvents);
             songChart.VenueTrack.Performer.AddRange(miloVenue.PerformerEvents);
+
+            if (miloVenue.SingerPreference.Length > 0)
+            {
+                songChart.SingerPreference = miloVenue.SingerPreference;
+            }
+
+            songChart.AnimationGenre = miloVenue.AnimationGenre;
         }
 
         // TODO: Work it out such that we can combine venue and lipsync
         //  Also, we need to eventually parse lipsync from midi if it's there (rare, but it happens)
-        public static void LoadLipsyncFromMilo(SongChart songChart, SongEntry songEntry)
+        public static void LoadLipsync(SongChart songChart, SongEntry songEntry)
         {
             var miloLipsync = new MiloVenue(songChart, songEntry);
             miloLipsync.Load();
-
-            songChart.LipsyncEvents.AddRange(miloLipsync.LipsyncEvents);
-            
-            // Generate lipsync from vocals if no lipsync data was found
-            if (songChart.LipsyncEvents.Count == 0)
+            if (miloLipsync.LipsyncEventsByPart.Any(events => events is { Count: > 0 }))
             {
-                GenerateLipsyncFromVocals(songChart);
+                songChart.LipsyncEventsByPart = miloLipsync.LipsyncEventsByPart;
             }
-        }
-
-        public static void GenerateLipsyncFromVocals(SongChart songChart)
-        {
-            if (!songChart.Lyrics.IsEmpty)
+            else
             {
-                songChart.LipsyncEvents.AddRange(LipsyncGenerator.GenerateFromLyrics(songChart.Lyrics));
+                // If milo was a no-go, attempt to load from a .voc file
+                var events = YARGVocFileReader.GetVocExpressions(songChart, songEntry);
+                if (events.Count > 0)
+                {
+                    YargLogger.LogFormatDebug("Loaded {0} lipsync events from .voc", events.Count);
+                    // .voc only ever has one part, so we can just assign it to the vocalist
+                    songChart.LipsyncEventsByPart[0] = events;
+                }
+            }
+
+            GenerateMissingLipsync(songChart);
+
+        }
+        /// <summary>
+        /// Generates lipsync events for the song chart if they are missing.
+        /// </summary>
+        /// <remarks>
+        /// Lipsync events for harmony parts other than the first (vocalist) will *only* be generated if there are no singalong events in the venue track.
+        /// This is to preserve RB behavior, where singalongs copy the first vocal part's lipsync events if other lipsync parts are not present.
+        /// </remarks>
+        /// <param name="songChart">The song chart for which to generate lipsync events.</param>
+        private static void GenerateMissingLipsync(SongChart songChart)
+        {
+            bool singalongsExist = songChart.VenueTrack.Performer.Any(e => e.Type is PerformerEventType.Singalong);
+
+
+            var nonEmptyHarmParts = songChart.Harmony.Parts.Where(part => !part.IsEmpty).ToList();
+
+            bool noLipsync = songChart.LipsyncEventsByPart.All(events => events is null);
+            bool noHarmonyLipsync = songChart.LipsyncEventsByPart.Skip(1).All(events => events is null);
+
+            if ((nonEmptyHarmParts.Count == 0 || singalongsExist) && noLipsync)
+            {
+                if (!songChart.Vocals.IsEmpty)
+                {
+                    // Generate from the vocals part when it exists so we can use the note lengths
+                    // for timing
+                    songChart.LipsyncEventsByPart[0] = LipsyncGenerator.GenerateFromVocalsPart(
+                        songChart.Vocals.Parts[0], songChart.Vocals.Parts);
+                    YargLogger.LogFormatDebug("Generated {0} lipsync events from PART VOCALS", songChart.LipsyncEventsByPart[0]!.Count);
+                }
+                else if (!songChart.Lyrics.IsEmpty)
+                {
+                    // No vocal notes to time against; fall back to the lyrics track.
+                    songChart.LipsyncEventsByPart[0] = LipsyncGenerator.GenerateFromLyrics(songChart.Lyrics);
+                    YargLogger.LogFormatDebug("Generated {0} lipsync events from lyric events", songChart.LipsyncEventsByPart[0]!.Count);
+                }
+            }
+            else if (!singalongsExist && noHarmonyLipsync) // Only generate lipsync for harmony parts if there are no singalongs to prevent weirdness
+            {
+                for (int i = 0; i < nonEmptyHarmParts.Count; i++)
+                {
+                    if (songChart.LipsyncEventsByPart[i] is not null)
+                    {
+                        // Don't overwrite existing lipsync events
+                        continue;
+                    }
+                    songChart.LipsyncEventsByPart[i] = LipsyncGenerator.GenerateFromVocalsPart(
+                        nonEmptyHarmParts[i], nonEmptyHarmParts);
+                    YargLogger.LogFormatDebug("Generated {0} lipsync events from part HARM{1}", songChart.LipsyncEventsByPart[i]!.Count, i+1);
+                }
             }
         }
 
@@ -694,6 +753,91 @@ namespace YARG.Core.Chart
                 });
             }
             return rangeShiftEvents;
+        }
+        public void ApplyCensorship()
+        {
+            if (!Vocals.IsEmpty)
+            {
+                ApplyCensoringToVocalsTrack(Vocals);
+            }
+            if (!Harmony.IsEmpty)
+            {
+                ApplyCensoringToVocalsTrack(Harmony);
+            }
+            if (!Lyrics.IsEmpty)
+            {
+                foreach (var phrase in Lyrics.Phrases)
+                {
+                    ApplyCensoringToLyricEvents(phrase.Lyrics);
+                }
+            }
+        }
+        private static void ApplyCensoringToLyricEvents(List<LyricEvent> lyricEvents)
+        {
+            LyricEvent? firstInWord = null;
+            int i = 0;
+            while (i < lyricEvents.Count)
+            {
+                var lyric = lyricEvents[i];
+                if (lyric.IsCensorable)
+                {
+                    if (firstInWord != null)
+                    {
+                        // This syllable is part of a censored word, but not the first, so remove it
+                        lyricEvents.RemoveAt(i);
+                        firstInWord.TickLength += lyric.TickLength;
+                        firstInWord.TimeLength += lyric.TimeLength;
+                        firstInWord = lyric.JoinOrHyphenateWithNext ? firstInWord : null;
+                        // Don't increment i as the next element has shifted into position i.
+                    }
+                    else
+                    {
+                        // First syllable of a censored word, replace with a dash.
+                        lyricEvents[i] = new LyricEvent(lyric.Flags & ~LyricSymbolFlags.HyphenateWithNext & ~LyricSymbolFlags.JoinWithNext, "-", lyric.Time, lyric.Tick, true);
+                        firstInWord = lyricEvents[i];
+                        i++;
+                    }
+                }
+                else
+                {
+                    firstInWord = null;
+                    i++;
+                }
+            }
+        }
+
+        private static void ApplyCensoringToVocalsTrack(VocalsTrack vocals)
+        {
+            foreach (var part in vocals.Parts)
+            {
+                for (int i = part.NotePhrases.Count - 1; i >= 0; i--)
+                {
+                    var phrase = part.NotePhrases[i];
+                    int removedCount = 0;
+                    for (int j = phrase.PhraseParentNote.ChildNotes.Count - 1; j >= 0; j--)
+                    {
+                        var childNote = phrase.PhraseParentNote.ChildNotes[j];
+                        if (!childNote.IsCensorable) continue;
+
+                        var prev = childNote.PreviousNote;
+                        var next = childNote.NextNote;
+                        if (prev != null) prev.NextNote = next;
+                        if (next != null) next.PreviousNote = prev;
+
+                        phrase.PhraseParentNote.ChildNotes.RemoveAt(j);
+                        removedCount++;
+                    }
+                    ApplyCensoringToLyricEvents(phrase.Lyrics);
+                    if (removedCount > 0 && phrase.IsEmpty)
+                    {
+                        part.NotePhrases.RemoveAt(i);
+                    }
+                }
+                foreach (var phrase in part.StaticLyricPhrases)
+                {
+                    ApplyCensoringToLyricEvents(phrase.Lyrics);
+                }
+            }
         }
     }
 

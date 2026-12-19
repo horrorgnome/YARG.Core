@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using YARG.Core.Engine;
 using YARG.Core.Engine.Drums;
 using YARG.Core.Engine.Guitar;
@@ -81,6 +81,7 @@ namespace YARG.Core.Game
 
         /// <summary>
         /// The engine preset for five fret guitar.
+        /// Also used for six fret guitar, which uses the same engine parameters.
         /// </summary>
         public class FiveFretGuitarPreset
         {
@@ -317,7 +318,8 @@ namespace YARG.Core.Game
             }
 
             public VocalsEngineParameters Create(float[] starMultiplierThresholds, float[] soloBonusStarMultiplierThresholds, Difficulty difficulty,
-                float updatesPerSecond, bool singToActivateStarPower)
+                float updatesPerSecond, bool singToActivateStarPower, int partyVocalsMicCount = 1,
+                Instrument partyVocalsChartSource = Instrument.Harmony)
             {
                 // Hit window is in semitones (max. difference between correct pitch and sung pitch).
                 var (pitchWindow, hitPercent, pointsPerPhrase) = difficulty switch
@@ -343,7 +345,7 @@ namespace YARG.Core.Game
                     hitPercent,
                     updatesPerSecond,
                     singToActivateStarPower,
-                    pointsPerPhrase);
+                    pointsPerPhrase, partyVocalsMicCount, partyVocalsChartSource);
             }
         }
 
@@ -357,6 +359,9 @@ namespace YARG.Core.Game
 
             [SettingType(SettingType.Toggle)]
             public bool EnableLanes = true;
+
+            [SettingType(SettingType.Toggle)]
+            public bool ReleaseKeysCanHitNotes = false;
 
             [SettingType(SettingType.MillisecondInput)]
             [SettingRange(min: 0f)]
@@ -388,6 +393,7 @@ namespace YARG.Core.Game
                     ChordStaggerWindow = ChordStaggerWindow,
                     FatFingerWindow = FatFingerWindow,
                     EnableLanes = EnableLanes,
+                    ReleaseKeysCanHitNotes = ReleaseKeysCanHitNotes,
                     HitWindow = HitWindow.Copy(),
                 };
             }
@@ -405,7 +411,8 @@ namespace YARG.Core.Game
                     ChordStaggerWindow,
                     FatFingerWindow,
                     NoStarPowerOverlap,
-                    EnableLanes);
+                    EnableLanes,
+                    ReleaseKeysCanHitNotes);
             }
         }
     }

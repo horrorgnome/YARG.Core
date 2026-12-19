@@ -29,10 +29,11 @@ namespace YARG.Core.Replays
         public readonly HashWrapper SongChecksum;
 
         public readonly PauseInfo[] Pauses;
+        public readonly bool CensorshipEnabled;
 
         public readonly ReplayStats[] Stats;
 
-        public ReplayInfo(string path, string replayName, int replayVersion, int engineVerion, in HashWrapper replayChecksum, string song, string artist, string charter, in HashWrapper songChecksum, in DateTime date, float speed, double length, int score, StarAmount stars, PauseInfo[] pauses, ReplayStats[] stats)
+        public ReplayInfo(string path, string replayName, int replayVersion, int engineVerion, in HashWrapper replayChecksum, string song, string artist, string charter, in HashWrapper songChecksum, in DateTime date, float speed, double length, int score, StarAmount stars, PauseInfo[] pauses, bool censorshipEnabled, ReplayStats[] stats)
         {
             FilePath = path;
             ReplayName = replayName;
@@ -52,12 +53,22 @@ namespace YARG.Core.Replays
             BandStars = stars;
 
             Pauses = pauses;
+            CensorshipEnabled = censorshipEnabled;
 
             Stats = stats;
         }
 
         public ReplayInfo(string path, FixedArrayStream stream)
             : this(path, ref stream) {}
+
+        /// <summary>
+        /// Reads metadata serialized in the current cache's layout while retaining the replay file's version.
+        /// </summary>
+        public ReplayInfo(string path, ref FixedArrayStream stream, int sourceReplayVersion)
+            : this(path, ref stream)
+        {
+            ReplayVersion = sourceReplayVersion;
+        }
 
         public ReplayInfo(string path, ref FixedArrayStream stream)
         {
@@ -93,6 +104,11 @@ namespace YARG.Core.Replays
                 Pauses = Array.Empty<PauseInfo>();
             }
 
+            if (ReplayVersion >= 18)
+            {
+                CensorshipEnabled = stream.ReadBoolean();
+            }
+
             int statCount = stream.Read<int>(Endianness.Little);
             Stats = new ReplayStats[statCount];
             for (int i = 0; i < statCount; i++)
@@ -105,7 +121,7 @@ namespace YARG.Core.Replays
                     GameMode.FourLaneDrums or
                     GameMode.FiveLaneDrums => new DrumsReplayStats(ref stream, ReplayVersion),
                     GameMode.ProKeys => new ProKeysReplayStats(ref stream, ReplayVersion),
-                    GameMode.Vocals => new VocalsReplayStats(ref stream, ReplayVersion),
+                    GameMode.Vocals or GameMode.PartyVocals => new VocalsReplayStats(ref stream, ReplayVersion),
                     _ => throw new Exception($"Stats for {mode} not supported"),
                 };
             }
@@ -132,6 +148,8 @@ namespace YARG.Core.Replays
             {
                 pause.Serialize(writer);
             }
+
+            writer.Write(CensorshipEnabled);
 
             writer.Write(Stats.Length);
             foreach (var stat in Stats)

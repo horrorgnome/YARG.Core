@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using YARG.Core.IO;
 using YARG.Core.IO.Ini;
 
@@ -37,11 +38,13 @@ namespace YARG.Core.Song
             Source = DEFAULT_SOURCE,
             Year = DEFAULT_YEAR,
             YearSecondary = string.Empty,
+            ReleaseDate = null,
             Playlist = string.Empty,
             IsMaster = true,
-            VideoLoop = false,
+            VideoLoop = null,
             AlbumTrack = int.MaxValue,
             PlaylistTrack = int.MaxValue,
+            YargGuid = string.Empty,
             LoadingPhrase = string.Empty,
             LinkBandcamp = string.Empty,
             LinkBluesky = string.Empty,
@@ -57,6 +60,7 @@ namespace YARG.Core.Song
             Location = string.Empty,
             CreditAlbumArtDesignedBy = string.Empty,
             CreditArrangedBy = string.Empty,
+            CreditBackground = string.Empty,
             CreditComposedBy = string.Empty,
             CreditCourtesyOf = string.Empty,
             CreditEngineeredBy = string.Empty,
@@ -70,14 +74,18 @@ namespace YARG.Core.Song
             CreditWrittenBy = string.Empty,
             CharterAudio = string.Empty,
             CharterBass = string.Empty,
+            CharterBass6F = string.Empty,
             CharterDrums = string.Empty,
             CharterEliteDrums = string.Empty,
             CharterGuitar = string.Empty,
+            CharterGuitar6F = string.Empty,
             CharterKeys = string.Empty,
             CharterLowerDiff = string.Empty,
             CharterProBass = string.Empty,
             CharterProKeys = string.Empty,
             CharterProGuitar = string.Empty,
+            CharterRhythm = string.Empty,
+            CharterRhythm6F = string.Empty,
             CharterVenue = string.Empty,
             CharterVocals = string.Empty,
             SongLength = 0,
@@ -87,6 +95,9 @@ namespace YARG.Core.Song
             Video = (0, -1),
             VocalScrollSpeedScalingFactor = null,
             VocalGender = VocalGender.Unspecified,
+            CleanVocals = false,
+            VenueHint = string.Empty,
+            VocalCharacterHint = string.Empty,
         };
 
         public string Name;
@@ -100,6 +111,7 @@ namespace YARG.Core.Song
         public string Playlist;
         public string Year;
         public string YearSecondary;
+        public DateTime? ReleaseDate;
 
         public long SongLength;
         public long SongOffset;
@@ -109,10 +121,15 @@ namespace YARG.Core.Song
         public (long Start, long End) Video;
 
         public bool IsMaster;
-        public bool VideoLoop;
+        /// <summary>
+        /// Whether the background video should loop, or null if the song doesn't say.
+        /// </summary>
+        public bool? VideoLoop;
 
         public int AlbumTrack;
         public int PlaylistTrack;
+
+        public string YargGuid;
 
         public string LoadingPhrase;
 
@@ -147,19 +164,28 @@ namespace YARG.Core.Song
 
         public string CharterAudio;
         public string CharterBass;
+        public string CharterBass6F;
         public string CharterDrums;
         public string CharterEliteDrums;
         public string CharterGuitar;
+        public string CharterGuitar6F;
         public string CharterKeys;
         public string CharterLowerDiff;
         public string CharterProBass;
         public string CharterProKeys;
         public string CharterProGuitar;
-        public string CharterVocals;
+        public string CharterRhythm;
+        public string CharterRhythm6F;
         public string CharterVenue;
+        public string CharterVocals;
 
         public float? VocalScrollSpeedScalingFactor;
         public VocalGender VocalGender;
+        public bool        CleanVocals;
+
+        // Venue hints
+        public string VenueHint;
+        public string VocalCharacterHint;
 
         public static SongMetadata CreateFromIni(IniModifierCollection modifiers)
         {
@@ -220,6 +246,13 @@ namespace YARG.Core.Song
                 }
             }
 
+            if (modifiers.Extract("date_released", out string releaseDate) &&
+                DateTime.TryParseExact(releaseDate, new[] { "yyyy-MM-dd", "yyyy-MM" }, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var parsedReleaseDate))
+            {
+                metadata.ReleaseDate = parsedReleaseDate.Date;
+            }
+
             if (modifiers.Extract("charter", out string charter) || modifiers.Extract("frets", out charter))
             {
                 if (charter.Length > 0)
@@ -236,6 +269,11 @@ namespace YARG.Core.Song
             if (modifiers.Extract("playlist", out string playlist) && playlist.Length > 0)
             {
                 metadata.Playlist = playlist;
+            }
+
+            if (modifiers.Extract("yarg_guid", out string guid) && guid.Length > 0)
+            {
+                metadata.YargGuid = guid;
             }
 
             if (modifiers.Extract("loading_phrase", out string loadingPhrase))
@@ -378,6 +416,11 @@ namespace YARG.Core.Song
                 metadata.CharterBass = charterBass;
             }
 
+            if (modifiers.Extract("charter_bass_6f", out string charterBass6F))
+            {
+                metadata.CharterBass6F = charterBass6F;
+            }
+
             if (modifiers.Extract("charter_drums", out string charterDrums))
             {
                 metadata.CharterDrums = charterDrums;
@@ -391,6 +434,11 @@ namespace YARG.Core.Song
             if (modifiers.Extract("charter_guitar", out string charterGuitar))
             {
                 metadata.CharterGuitar = charterGuitar;
+            }
+
+            if (modifiers.Extract("charter_guitar_6f", out string charterGuitar6F))
+            {
+                metadata.CharterGuitar6F = charterGuitar6F;
             }
 
             if (modifiers.Extract("charter_keys", out string charterKeys))
@@ -416,6 +464,16 @@ namespace YARG.Core.Song
             if (modifiers.Extract("charter_pro_guitar", out string charterProGuitar))
             {
                 metadata.CharterProGuitar = charterProGuitar;
+            }
+
+            if (modifiers.Extract("charter_rhythm", out string charterRhythm))
+            {
+                metadata.CharterRhythm = charterRhythm;
+            }
+
+            if (modifiers.Extract("charter_rhythm_6f", out string charterRhythm6F))
+            {
+                metadata.CharterRhythm6F = charterRhythm6F;
             }
 
             if (modifiers.Extract("charter_vocals", out string charterVocals))
@@ -515,6 +573,11 @@ namespace YARG.Core.Song
                 metadata.LinkBandcamp = linkBandcamp;
             }
 
+            if (modifiers.Extract("vocal_character_hint", out string vocalCharacterHint))
+            {
+                metadata.VocalCharacterHint = vocalCharacterHint;
+            }
+
             if (modifiers.Extract("vocal_scroll_speed", out short vocalScrollSpeed))
             {
                 // INI vocal scroll speed is interpreted as a percentage
@@ -523,7 +586,36 @@ namespace YARG.Core.Song
 
             if (modifiers.Extract("vocal_gender", out string vocalGender))
             {
-                metadata.VocalGender = Enum.Parse<VocalGender>(vocalGender);
+                // Numeric song.ini values use the documented VocalGender ordering.
+                if (int.TryParse(vocalGender, out int numericGender))
+                {
+                    metadata.VocalGender = numericGender switch
+                    {
+                        0 => VocalGender.Female,
+                        1 => VocalGender.Male,
+                        2 => VocalGender.Nonbinary,
+                        3 => VocalGender.Other,
+                        _ => VocalGender.Unspecified,
+                    };
+                }
+                else if (Enum.TryParse<VocalGender>(vocalGender, true, out var genderValue))
+                {
+                    metadata.VocalGender = genderValue;
+                }
+                else
+                {
+                    metadata.VocalGender = VocalGender.Unspecified;
+                }
+            }
+
+            if (modifiers.Extract("venue_hint", out string venueHint))
+            {
+                metadata.VenueHint = venueHint;
+            }
+
+            if (modifiers.Extract("clean_vocals", out bool cleanVocals))
+            {
+                metadata.CleanVocals = cleanVocals;
             }
         }
     }

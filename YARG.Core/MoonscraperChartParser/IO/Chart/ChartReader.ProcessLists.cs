@@ -85,6 +85,11 @@ namespace MoonscraperChartEditor.Song.IO
             { ChartIOHelper.NOTE_OFFSET_DRUMS_GHOST + 5, (ref NoteProcessParams noteProcessParams) => {
                 ProcessNoteOnEventAsNoteFlagToggle(ref noteProcessParams, (int)MoonNote.DrumPad.Green, NoteFlagPriority.Ghost);
             } },
+
+            // Makes a flam of every note on its tick, kicks included
+            { ChartIOHelper.NOTE_DRUMS_FLAM, (ref NoteProcessParams noteProcessParams) => {
+                ProcessNoteOnEventAsChordFlag(ref noteProcessParams, NoteFlagPriority.Flam);
+            } },
         };
 
         private static readonly Dictionary<int, NoteEventProcessFn> GhlChartNoteNumberToProcessFnMap = new()
@@ -135,6 +140,9 @@ namespace MoonscraperChartEditor.Song.IO
             }},
             { ChartIOHelper.PHRASE_TRILL_LANE, (ref NoteProcessParams noteProcessParams) => {
                 ProcessNoteOnEventAsSpecialPhrase(ref noteProcessParams, MoonPhrase.Type.TrillLane);
+            }},
+            { ChartIOHelper.PHRASE_KICK_LANE, (ref NoteProcessParams noteProcessParams) => {
+                ProcessNoteOnEventAsSpecialPhrase(ref noteProcessParams, MoonPhrase.Type.ProDrums_KickLane);
             }},
         };
 
@@ -205,9 +213,7 @@ namespace MoonscraperChartEditor.Song.IO
         {
             var chart = noteProcessParams.chart;
 
-            // Keeps tracks of soloes that start on the same tick when another solo ends
-            uint startTick = uint.MaxValue;
-            uint nextStartTick = uint.MaxValue;
+            var startTicks = new Stack<uint>();
 
             // Manually move over events so we can avoid excessive element moves
             // from using RemoveAt or RemoveAll
@@ -218,39 +224,17 @@ namespace MoonscraperChartEditor.Song.IO
                 var ev = chart.events[i];
                 if (ev.text == TextEvents.SOLO_START)
                 {
-                    if (startTick == uint.MaxValue)
-                    {
-                        startTick = ev.tick;
-                    }
-                    else
-                    {
-                        nextStartTick = ev.tick;
-                    }
+                    startTicks.Push(ev.tick);
                 }
                 else if (ev.text == TextEvents.SOLO_END)
                 {
-                    if (startTick == uint.MaxValue)
+                    if (startTicks.Count < 1)
                     {
                         continue;
                     }
 
-                    // .chart handles solo phrases with *inclusive ends*. This is handled by the
-                    // _inclusiveSoloBoundary flag in MoonSongLoader which makes IsEventInPhrase use <=.
-                    // The only exception will be if another solo starts on the same exact tick.
-                    //
-                    // Comparing to the current tick instead of against uint.MaxValue ensures
-                    // that we don't allow overlaps
-                    if (nextStartTick != ev.tick)
-                    {
-                        chart.Insert(new MoonPhrase(startTick, ev.tick - startTick, MoonPhrase.Type.Solo));
-                        startTick = uint.MaxValue;
-                    }
-                    else
-                    {
-                        chart.Insert(new MoonPhrase(startTick, ev.tick - startTick, MoonPhrase.Type.Solo));
-                        startTick = nextStartTick;
-                        nextStartTick = uint.MaxValue;
-                    }
+                    var startTick = startTicks.Pop();
+                    chart.Insert(new MoonPhrase(startTick, ev.tick - startTick, MoonPhrase.Type.Solo));
                 }
                 else
                 {

@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.IO;
 using Newtonsoft.Json;
 using YARG.Core.Game.Settings;
@@ -8,7 +8,7 @@ namespace YARG.Core.Game
 {
     public partial class ColorProfile : BasePreset, IBinarySerializable
     {
-        private const int COLOR_PROFILE_VERSION = 1;
+        private const int COLOR_PROFILE_VERSION = 3;
 
         /// <summary>
         /// Interface that has methods that allows for generic fret color retrieval.
@@ -27,18 +27,24 @@ namespace YARG.Core.Game
         [SettingSubSection]
         public FiveFretGuitarColors FiveFretGuitar;
         [SettingSubSection]
+        public SixFretGuitarColors SixFretGuitar;
+        [SettingSubSection]
         public FourLaneDrumsColors FourLaneDrums;
         [SettingSubSection]
         public FiveLaneDrumsColors FiveLaneDrums;
         [SettingSubSection]
         public ProKeysColors ProKeys;
+        [SettingSubSection]
+        public VocalsColors Vocals;
 
         public ColorProfile(string name, bool defaultPreset = false) : base(name, defaultPreset)
         {
             FiveFretGuitar = new FiveFretGuitarColors();
+            SixFretGuitar = new SixFretGuitarColors();
             FourLaneDrums = new FourLaneDrumsColors();
             FiveLaneDrums = new FiveLaneDrumsColors();
             ProKeys = new ProKeysColors();
+            Vocals = new VocalsColors();
         }
 
         public override BasePreset CopyWithNewName(string name)
@@ -46,9 +52,11 @@ namespace YARG.Core.Game
             return new ColorProfile(name)
             {
                 FiveFretGuitar = FiveFretGuitar.Copy(),
+                SixFretGuitar = SixFretGuitar.Copy(),
                 FourLaneDrums = FourLaneDrums.Copy(),
                 FiveLaneDrums = FiveLaneDrums.Copy(),
                 ProKeys = ProKeys.Copy(),
+                Vocals = Vocals.Copy(),
             };
         }
 
@@ -58,9 +66,11 @@ namespace YARG.Core.Game
             writer.Write(Name);
 
             FiveFretGuitar.Serialize(writer);
+            SixFretGuitar.Serialize(writer);
             FourLaneDrums.Serialize(writer);
             FiveLaneDrums.Serialize(writer);
             ProKeys.Serialize(writer);
+            Vocals.Serialize(writer);
         }
 
         public void Deserialize(BinaryReader reader, int version = 0)
@@ -69,9 +79,15 @@ namespace YARG.Core.Game
             Name = reader.ReadString();
 
             FiveFretGuitar.Deserialize(reader, version);
+            SixFretGuitar.Deserialize(reader, version);
             FourLaneDrums.Deserialize(reader, version);
             FiveLaneDrums.Deserialize(reader, version);
             ProKeys.Deserialize(reader, version);
+
+            if (version >= 3)
+            {
+                Vocals.Deserialize(reader, version);
+            }
         }
     }
 }

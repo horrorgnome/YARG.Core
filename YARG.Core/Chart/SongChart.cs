@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Melanchall.DryWetMidi.Core;
 using YARG.Core.Chart.Events;
+using YARG.Core.IO;
 using YARG.Core.Logging;
 using YARG.Core.Parsing;
 
@@ -15,6 +17,8 @@ namespace YARG.Core.Chart
     {
         public uint Resolution => SyncTrack.Resolution;
 
+        internal bool SoloSectionLengthIncludesTerminalTick { get; }
+
         public float VocalScrollSpeed { get; set; }
 
         public List<TextEvent> GlobalEvents { get; set; } = new();
@@ -25,8 +29,9 @@ namespace YARG.Core.Chart
         public VenueTrack VenueTrack { get; set; } = new();
         public LyricsTrack Lyrics { get; set; } = new();
 
-        // TODO: Add support for multiple lipsync tracks
-        public List<LipsyncEvent> LipsyncEvents { get; set; } = new();
+        public List<LipsyncEvent>?[] LipsyncEventsByPart { get; set; } = new List<LipsyncEvent>?[MiloLipsync.LIPSYNC_PART_COUNT];
+        public Performer[] SingerPreference { get; set; } = MiloLipsync.DefaultSingerPreference;
+        public MiloAnimation.MiloAnimationGenre AnimationGenre   { get; set; }
 
 
         public InstrumentTrack<GuitarNote> FiveFretGuitar { get; set; } = new(Instrument.FiveFretGuitar);
@@ -47,11 +52,11 @@ namespace YARG.Core.Chart
             }
         }
 
-        // Not supported yet
         public InstrumentTrack<GuitarNote> SixFretGuitar { get; set; } = new(Instrument.SixFretGuitar);
         public InstrumentTrack<GuitarNote> SixFretCoop { get; set; } = new(Instrument.SixFretCoopGuitar);
         public InstrumentTrack<GuitarNote> SixFretRhythm { get; set; } = new(Instrument.SixFretRhythm);
         public InstrumentTrack<GuitarNote> SixFretBass { get; set; } = new(Instrument.SixFretBass);
+        public InstrumentTrack<GuitarNote> SixLaneKeys { get; set; } = new(Instrument.SixLaneKeys);
 
         public IEnumerable<InstrumentTrack<GuitarNote>> SixFretTracks
         {
@@ -61,6 +66,7 @@ namespace YARG.Core.Chart
                 yield return SixFretCoop;
                 yield return SixFretRhythm;
                 yield return SixFretBass;
+                yield return SixLaneKeys;
             }
         }
 
@@ -115,11 +121,13 @@ namespace YARG.Core.Chart
         // To explicitly allow creation without going through a file
         public SongChart(uint resolution)
         {
-            SyncTrack = new(resolution);
+            SyncTrack = new SyncTrack(resolution);
         }
 
         internal SongChart(ISongLoader loader)
         {
+            SoloSectionLengthIncludesTerminalTick = loader is MoonSongLoader moon
+                && moon.SoloSectionLengthIncludesTerminalTick;
             GlobalEvents = loader.LoadGlobalEvents();
             SyncTrack = loader.LoadSyncTrack();
             VenueTrack = loader.LoadVenueTrack();
@@ -136,6 +144,7 @@ namespace YARG.Core.Chart
             SixFretCoop = loader.LoadGuitarTrack(Instrument.SixFretCoopGuitar);
             SixFretRhythm = loader.LoadGuitarTrack(Instrument.SixFretRhythm);
             SixFretBass = loader.LoadGuitarTrack(Instrument.SixFretBass);
+            SixLaneKeys = loader.LoadGuitarTrack(Instrument.SixLaneKeys);
 
             EliteDrums = loader.LoadEliteDrumsTrack(Instrument.EliteDrums); // Load elite first, because the others will fall back to it if they don't natively exist
             FourLaneDrums = loader.LoadDrumsTrack(Instrument.FourLaneDrums, EliteDrums);
@@ -196,6 +205,9 @@ namespace YARG.Core.Chart
 
             if (!song.SixFretBass.IsEmpty)
                 SixFretBass = song.SixFretBass;
+
+            if (!song.SixLaneKeys.IsEmpty)
+                SixLaneKeys = song.SixLaneKeys;
 
             if (!song.FourLaneDrums.IsEmpty)
                 FourLaneDrums = song.FourLaneDrums;
@@ -267,6 +279,7 @@ namespace YARG.Core.Chart
                 Instrument.SixFretCoopGuitar => SixFretCoop,
                 Instrument.SixFretRhythm => SixFretRhythm,
                 Instrument.SixFretBass => SixFretBass,
+                Instrument.SixLaneKeys => SixLaneKeys,
                 _ => throw new ArgumentException($"Instrument {instrument} is not a 6-fret guitar instrument!")
             };
         }
@@ -299,9 +312,50 @@ namespace YARG.Core.Chart
             return instrument switch
             {
                 Instrument.Vocals => Vocals,
+                // PartyVocals uses the harmony track when available; falls back to
+                // solo vocals for songs with no harmony parts (effectively HARM1-only).
                 Instrument.Harmony => Harmony,
+                Instrument.PartyVocals => Harmony.Parts[0].NotePhrases.Count > 0 ? Harmony : Vocals,
                 _ => throw new ArgumentException($"Instrument {instrument} is not a vocals instrument!")
             };
+        }
+
+        /// <summary>
+        /// Gets the playable guitar difficulty for a six-fret game mode player.
+        ///
+        /// Natively six-fret instruments read their own track directly. Five-fret instruments have
+        /// their track remapped into legal six-fret chords (see
+        /// <see cref="InstrumentDifficultyExtensions.ConvertFiveFretToSixFret"/> and
+        /// Docs/5fret_to_6fret_conversion.md); gameplay and replay analysis MUST use this same
+        /// mapping or replays will fail verification.
+        /// </summary>
+        /// <remarks>The returned difficulty may be shared chart data for six-fret instruments;
+        /// clone before mutating.</remarks>
+        public InstrumentDifficulty<GuitarNote> GetSixFretPlayableDifficulty(Instrument instrument, Difficulty difficulty,
+            bool leftyFlip = false)
+        { //TODO: We want to turn this into a modifier at some point - off by default, but can be turned on if users want it.
+            InstrumentDifficulty<GuitarNote> track;
+            if (instrument.IsSixFret())
+            {
+                track = GetSixFretTrack(instrument).GetDifficulty(difficulty);
+            }
+            else
+            {
+                track = GetFiveFretTrack(instrument).GetDifficulty(difficulty).ConvertFiveFretToSixFret();
+            }
+
+            // Lefty flip mirrors the highway, which swaps the black and white pad rows
+            return leftyFlip ? track.FlipSixFretColors() : track;
+        }
+
+        public bool TryGetFiveFretDifficulty(Instrument instrument, Difficulty difficulty, [NotNullWhen(true)] out InstrumentDifficulty<GuitarNote>? track)
+        {
+            return GetFiveFretTrack(instrument).TryGetDifficulty(difficulty, out track);
+        }
+
+        public bool TryGetSixFretDifficulty(Instrument instrument, Difficulty difficulty, [NotNullWhen(true)] out InstrumentDifficulty<GuitarNote>? track)
+        {
+            return GetSixFretTrack(instrument).TryGetDifficulty(difficulty, out track);
         }
 
         /// <summary>
