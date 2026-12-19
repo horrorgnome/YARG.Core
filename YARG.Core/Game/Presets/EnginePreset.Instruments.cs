@@ -126,6 +126,30 @@ namespace YARG.Core.Game
                 LaneAutohitWindow = 0.160
             };
 
+            // The fields below have no setting attribute, so they are not shown in the
+            // settings menu. They exist so that built-in presets can copy the rules of
+            // older games.
+
+            /// <summary>
+            /// The highest multiplier on bass. Rock Band uses 6x, Guitar Hero used 4x.
+            /// </summary>
+            public int BassMaxMultiplier = BASS_MAX_MULTIPLIER;
+
+            /// <summary>
+            /// Which score the star thresholds are multiplied by.
+            /// </summary>
+            public StarThresholdBasis StarThresholdBasis = StarThresholdBasis.FullComboScore;
+
+            /// <summary>
+            /// If set, replaces the instrument's default star thresholds (1 to 5 stars, then gold).
+            /// </summary>
+            public float[]? StarMultiplierThresholds = null;
+
+            /// <summary>
+            /// If set, replaces the default solo bonus star thresholds.
+            /// </summary>
+            public float[]? SoloBonusStarMultiplierThresholds = null;
+
             public FiveFretGuitarPreset Copy()
             {
                 return new FiveFretGuitarPreset
@@ -139,6 +163,11 @@ namespace YARG.Core.Game
                     SoloTaps = SoloTaps,
                     NoStarPowerOverlap = NoStarPowerOverlap,
                     EnableLanes = EnableLanes,
+                    SustainDropLeniency = SustainDropLeniency,
+                    BassMaxMultiplier = BassMaxMultiplier,
+                    StarThresholdBasis = StarThresholdBasis,
+                    StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
+                    SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
                 };
             }
 
@@ -147,11 +176,11 @@ namespace YARG.Core.Game
                 var hitWindow = HitWindow.Create();
                 return new GuitarEngineParameters(
                     hitWindow,
-                    isBass ? BASS_MAX_MULTIPLIER : DEFAULT_MAX_MULTIPLIER,
+                    isBass ? BassMaxMultiplier : DEFAULT_MAX_MULTIPLIER,
                     DEFAULT_WHAMMY_BUFFER,
                     SustainDropLeniency,
-                    starMultiplierThresholds,
-                    soloBonusStarMultiplierThresholds,
+                    StarMultiplierThresholds ?? starMultiplierThresholds,
+                    SoloBonusStarMultiplierThresholds ?? soloBonusStarMultiplierThresholds,
                     HopoLeniency,
                     StrumLeniency,
                     StrumLeniencySmall,
@@ -159,7 +188,8 @@ namespace YARG.Core.Game
                     AntiGhosting,
                     SoloTaps,
                     NoStarPowerOverlap,
-                    EnableLanes);
+                    EnableLanes,
+                    StarThresholdBasis);
             }
         }
 

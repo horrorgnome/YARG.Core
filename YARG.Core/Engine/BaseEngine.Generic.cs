@@ -180,7 +180,12 @@ namespace YARG.Core.Engine
 
         public void PopulateStarScoreThresholds(double scoreMultiplier = 1.0)
         {
-            StarScoreThresholds = CalculateStarScoreThresholds(EngineParameters.StarMultiplierThresholds, EngineParameters.SoloBonusStarMultiplierThresholds, BaseScore, EngineStats.MaxSoloBonusPoints, scoreMultiplier);
+            // Classic Guitar Hero games measure star cutoffs against the score
+            // of every note at a 1x multiplier, instead of a full combo's score.
+            int starBaseScore = EngineParameters.StarThresholdBasis == StarThresholdBasis.UnmultipliedScore
+                ? BaseNoteScore
+                : BaseScore;
+            StarScoreThresholds = CalculateStarScoreThresholds(EngineParameters.StarMultiplierThresholds, EngineParameters.SoloBonusStarMultiplierThresholds, starBaseScore, EngineStats.MaxSoloBonusPoints, scoreMultiplier);
         }
 
         public static int[] CalculateStarScoreThresholds(float[] multiplierThresholds, float[] soloBonusMultiplierThresholds, int baseScore, int soloScore, double scoreMultiplier = 1.0)

@@ -1,4 +1,5 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
+using YARG.Core.Engine;
 
 namespace YARG.Core.Game
 {
@@ -124,12 +125,49 @@ namespace YARG.Core.Game
             }
         };
 
+        /// <summary>
+        /// Guitar rules modelled on Guitar Hero II.
+        /// </summary>
+        /// <remarks>
+        /// Sources: Guitar Hero wiki (base score, Star Power) and community GH2 reimplementation notes.
+        /// Still unverified: sustain rounding, chord sustain scoring, ghosting rules,
+        /// and GH2's separate HOPO window (-100/+160 ms), which YARG can't express yet.
+        /// </remarks>
+        public static EnginePreset GuitarHero2 = new("GH2", true)
+        {
+            FiveFretGuitar =
+            {
+                // Activating star power stops new star power phrases from appearing
+                NoStarPowerOverlap = true,
+                // GH2 had no trill/tremolo lanes
+                EnableLanes = false,
+                // Bass topped out at 4x, like guitar
+                BassMaxMultiplier = DEFAULT_MAX_MULTIPLIER,
+                // Star cutoffs are multiples of the score at a 1x multiplier.
+                // Finishing a song gives 3 stars, then 4 stars at 2.0x and 5 stars at 2.8x.
+                // The last value (3.6x) is the community "6 star" cutoff, shown as gold stars.
+                StarThresholdBasis = StarThresholdBasis.UnmultipliedScore,
+                StarMultiplierThresholds = new[] { 0f, 0f, 1.0f, 2.0f, 2.8f, 3.6f },
+                // GH2 had no solo bonuses
+                SoloBonusStarMultiplierThresholds = new float[6],
+                // +/- 100 ms
+                HitWindow =
+                {
+                    MaxWindow = 0.200,
+                    MinWindow = 0.200,
+                    IsDynamic = false,
+                    FrontToBackRatio = 1.0,
+                }
+            }
+        };
+
         public static readonly List<EnginePreset> Defaults = new()
         {
             Default,
             Casual,
             Precision,
-            SoloTaps
+            SoloTaps,
+            GuitarHero2
         };
     }
 }

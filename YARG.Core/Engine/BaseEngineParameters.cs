@@ -22,10 +22,16 @@ namespace YARG.Core.Engine
 
         public readonly bool EnableLanes;
 
+        /// <summary>
+        /// Which score <see cref="StarMultiplierThresholds"/> are multiplied by.
+        /// </summary>
+        public readonly StarThresholdBasis StarThresholdBasis;
+
         public double SongSpeed;
 
         protected BaseEngineParameters(HitWindowSettings hitWindow, int maxMultiplier, double spWhammyBuffer,
-            double sustainDropLeniency, float[] starMultiplierThresholds, float[] soloBonusStarMultiplierThresholds, bool enableLanes)
+            double sustainDropLeniency, float[] starMultiplierThresholds, float[] soloBonusStarMultiplierThresholds, bool enableLanes,
+            StarThresholdBasis starThresholdBasis = StarThresholdBasis.FullComboScore)
         {
             HitWindow = hitWindow;
             StarPowerWhammyBuffer = spWhammyBuffer;
@@ -34,6 +40,7 @@ namespace YARG.Core.Engine
             StarMultiplierThresholds = starMultiplierThresholds;
             SoloBonusStarMultiplierThresholds = soloBonusStarMultiplierThresholds;
             EnableLanes = enableLanes;
+            StarThresholdBasis = starThresholdBasis;
         }
 
         protected BaseEngineParameters(ref FixedArrayStream stream, int version)
@@ -78,6 +85,11 @@ namespace YARG.Core.Engine
             {
                 EnableLanes = stream.ReadBoolean();
             }
+
+            if (version >= Replays.ReplayIO.STAR_THRESHOLD_BASIS_VERSION)
+            {
+                StarThresholdBasis = (StarThresholdBasis) stream.ReadByte();
+            }
         }
 
         public virtual void Serialize(BinaryWriter writer)
@@ -104,6 +116,7 @@ namespace YARG.Core.Engine
 
             writer.Write(SongSpeed);
             writer.Write(EnableLanes);
+            writer.Write((byte) StarThresholdBasis);
         }
 
         public override string ToString()
@@ -115,7 +128,8 @@ namespace YARG.Core.Engine
                 $"Hit window: ({HitWindow.MinWindow}, {HitWindow.MaxWindow})\n" +
                 $"Hit window dynamic: {HitWindow.IsDynamic}\n" +
                 $"Max multiplier: {MaxMultiplier}\n" +
-                $"Star thresholds: {thresholds}";
+                $"Star thresholds: {thresholds}\n" +
+                $"Star threshold basis: {StarThresholdBasis}";
         }
     }
 }
