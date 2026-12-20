@@ -29,8 +29,8 @@ namespace YARG.Core.Engine.Drums
         public readonly bool NoStarPowerOverlap;
 
         public DrumsEngineParameters(HitWindowSettings hitWindow, int maxMultiplier, float[] starMultiplierThresholds, float[] soloBonusStarMultiplierThresholds,
-            DrumMode mode, bool noStarPowerOverlap, bool enableLanes)
-            : base(hitWindow, maxMultiplier, 0, 0, starMultiplierThresholds, soloBonusStarMultiplierThresholds, enableLanes)
+            DrumMode mode, bool noStarPowerOverlap, bool enableLanes, StarThresholdBasis starThresholdBasis = StarThresholdBasis.FullComboScore)
+            : base(hitWindow, maxMultiplier, 0, 0, starMultiplierThresholds, soloBonusStarMultiplierThresholds, enableLanes, starThresholdBasis)
         {
             Mode = mode;
             VelocityThreshold = 0.35f;

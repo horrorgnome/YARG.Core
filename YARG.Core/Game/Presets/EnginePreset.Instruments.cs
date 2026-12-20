@@ -149,6 +149,16 @@ namespace YARG.Core.Game
             /// </summary>
             public float[]? SoloBonusStarMultiplierThresholds = null;
 
+            /// <summary>
+            /// If set, replaces the star thresholds on bass. Falls back to <see cref="StarMultiplierThresholds"/>.
+            /// </summary>
+            public float[]? BassStarMultiplierThresholds = null;
+
+            /// <summary>
+            /// The highest multiplier on guitar (not bass).
+            /// </summary>
+            public int MaxMultiplier = DEFAULT_MAX_MULTIPLIER;
+
             public FiveFretGuitarPreset Copy()
             {
                 return new FiveFretGuitarPreset
@@ -167,6 +177,8 @@ namespace YARG.Core.Game
                     StarThresholdBasis = StarThresholdBasis,
                     StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
                     SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
+                    BassStarMultiplierThresholds = (float[]?) BassStarMultiplierThresholds?.Clone(),
+                    MaxMultiplier = MaxMultiplier,
                 };
             }
 
@@ -175,10 +187,10 @@ namespace YARG.Core.Game
                 var hitWindow = HitWindow.Create();
                 return new GuitarEngineParameters(
                     hitWindow,
-                    isBass ? BassMaxMultiplier : DEFAULT_MAX_MULTIPLIER,
+                    isBass ? BassMaxMultiplier : MaxMultiplier,
                     DEFAULT_WHAMMY_BUFFER,
                     SustainDropLeniency,
-                    StarMultiplierThresholds ?? starMultiplierThresholds,
+                    (isBass ? BassStarMultiplierThresholds : null) ?? StarMultiplierThresholds ?? starMultiplierThresholds,
                     SoloBonusStarMultiplierThresholds ?? soloBonusStarMultiplierThresholds,
                     HopoLeniency,
                     StrumLeniency,
@@ -214,13 +226,31 @@ namespace YARG.Core.Game
                 LaneAutohitWindow = 0.160
             };
 
+            // Hidden fields (no setting attribute) so built-in presets can copy older games' rules.
+
+            /// <summary>The highest multiplier for this instrument.</summary>
+            public int MaxMultiplier = DEFAULT_MAX_MULTIPLIER;
+
+            /// <summary>Which score the star thresholds are multiplied by.</summary>
+            public StarThresholdBasis StarThresholdBasis = StarThresholdBasis.FullComboScore;
+
+            /// <summary>If set, replaces the default star thresholds (1 to 5 stars, then gold).</summary>
+            public float[]? StarMultiplierThresholds = null;
+
+            /// <summary>If set, replaces the default solo bonus star thresholds.</summary>
+            public float[]? SoloBonusStarMultiplierThresholds = null;
+
             public DrumsPreset Copy()
             {
                 return new DrumsPreset
                 {
                     NoStarPowerOverlap = NoStarPowerOverlap,
                     EnableLanes = EnableLanes,
-                    HitWindow = HitWindow.Copy()
+                    HitWindow = HitWindow.Copy(),
+                    MaxMultiplier = MaxMultiplier,
+                    StarThresholdBasis = StarThresholdBasis,
+                    StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
+                    SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
                 };
             }
 
@@ -229,12 +259,13 @@ namespace YARG.Core.Game
                 var hitWindow = HitWindow.Create();
                 return new DrumsEngineParameters(
                     hitWindow,
-                    DEFAULT_MAX_MULTIPLIER,
-                    starMultiplierThresholds,
-                    soloBonusStarMultiplierThresholds,
+                    MaxMultiplier,
+                    StarMultiplierThresholds ?? starMultiplierThresholds,
+                    SoloBonusStarMultiplierThresholds ?? soloBonusStarMultiplierThresholds,
                     mode,
                     NoStarPowerOverlap,
-                    EnableLanes);
+                    EnableLanes,
+                    StarThresholdBasis);
             }
         }
 
@@ -298,6 +329,20 @@ namespace YARG.Core.Game
             [SettingRange(min: 0f)]
             public double PercussionHitWindow = 0.16;
 
+            // Hidden fields (no setting attribute) so built-in presets can copy older games' rules.
+
+            /// <summary>The highest multiplier for this instrument.</summary>
+            public int MaxMultiplier = DEFAULT_MAX_MULTIPLIER;
+
+            /// <summary>Which score the star thresholds are multiplied by.</summary>
+            public StarThresholdBasis StarThresholdBasis = StarThresholdBasis.FullComboScore;
+
+            /// <summary>If set, replaces the default star thresholds (1 to 5 stars, then gold).</summary>
+            public float[]? StarMultiplierThresholds = null;
+
+            /// <summary>If set, replaces the default solo bonus star thresholds.</summary>
+            public float[]? SoloBonusStarMultiplierThresholds = null;
+
             public VocalsPreset Copy()
             {
                 return new VocalsPreset
@@ -313,6 +358,10 @@ namespace YARG.Core.Game
                     HitPercentM = HitPercentM,
                     HitPercentH = HitPercentH,
                     HitPercentX = HitPercentX,
+                    MaxMultiplier = MaxMultiplier,
+                    StarThresholdBasis = StarThresholdBasis,
+                    StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
+                    SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
                 };
             }
 
@@ -335,15 +384,16 @@ namespace YARG.Core.Game
 
                 return new VocalsEngineParameters(
                     hitWindow,
-                    DEFAULT_MAX_MULTIPLIER,
-                    starMultiplierThresholds,
-                    soloBonusStarMultiplierThresholds,
+                    MaxMultiplier,
+                    StarMultiplierThresholds ?? starMultiplierThresholds,
+                    SoloBonusStarMultiplierThresholds ?? soloBonusStarMultiplierThresholds,
                     pitchWindow,
                     pitchWindow * PerfectPitchPercent,
                     hitPercent,
                     updatesPerSecond,
                     singToActivateStarPower,
-                    pointsPerPhrase);
+                    pointsPerPhrase,
+                    StarThresholdBasis);
             }
         }
 
@@ -380,6 +430,23 @@ namespace YARG.Core.Game
                 LaneAutohitWindow = 0.160
             };
 
+            // Hidden fields (no setting attribute) so built-in presets can copy older games' rules.
+
+            /// <summary>The highest multiplier for this instrument.</summary>
+            public int MaxMultiplier = DEFAULT_MAX_MULTIPLIER;
+
+            /// <summary>Which score the star thresholds are multiplied by.</summary>
+            public StarThresholdBasis StarThresholdBasis = StarThresholdBasis.FullComboScore;
+
+            /// <summary>If set, replaces the default star thresholds (1 to 5 stars, then gold).</summary>
+            public float[]? StarMultiplierThresholds = null;
+
+            /// <summary>If set, replaces the default solo bonus star thresholds.</summary>
+            public float[]? SoloBonusStarMultiplierThresholds = null;
+
+            /// <summary>The highest multiplier on bass when keys play a bass part.</summary>
+            public int BassMaxMultiplier = BASS_MAX_MULTIPLIER;
+
             public ProKeysPreset Copy()
             {
                 return new ProKeysPreset
@@ -389,6 +456,12 @@ namespace YARG.Core.Game
                     FatFingerWindow = FatFingerWindow,
                     EnableLanes = EnableLanes,
                     HitWindow = HitWindow.Copy(),
+                    SustainDropLeniency = SustainDropLeniency,
+                    BassMaxMultiplier = BassMaxMultiplier,
+                    MaxMultiplier = MaxMultiplier,
+                    StarThresholdBasis = StarThresholdBasis,
+                    StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
+                    SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
                 };
             }
 
@@ -397,15 +470,16 @@ namespace YARG.Core.Game
                 var hitWindow = HitWindow.Create();
                 return new KeysEngineParameters(
                     hitWindow,
-                    isBass ? BASS_MAX_MULTIPLIER : DEFAULT_MAX_MULTIPLIER,
+                    isBass ? BassMaxMultiplier : MaxMultiplier,
                     DEFAULT_WHAMMY_BUFFER,
                     SustainDropLeniency,
-                    starMultiplierThresholds,
-                    soloBonusStarMultiplierThresholds,
+                    StarMultiplierThresholds ?? starMultiplierThresholds,
+                    SoloBonusStarMultiplierThresholds ?? soloBonusStarMultiplierThresholds,
                     ChordStaggerWindow,
                     FatFingerWindow,
                     NoStarPowerOverlap,
-                    EnableLanes);
+                    EnableLanes,
+                    StarThresholdBasis);
             }
         }
     }
