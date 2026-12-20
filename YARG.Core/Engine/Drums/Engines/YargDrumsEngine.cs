@@ -37,7 +37,47 @@ namespace YARG.Core.Engine.Drums.Engines
                 {
                     SubmitLaneNote((int) PadHit);
                 }
+
+                if (EngineParameters.CymbalActivation)
+                {
+                    CheckCymbalActivation(gameInput.Time);
+                }
             }
+        }
+
+        // Two different cymbals hit within this many seconds count as "at the same time"
+        private const double CYMBAL_ACTIVATION_WINDOW = 0.06;
+
+        private DrumsAction? _lastCymbal;
+        private double _lastCymbalTime = double.NegativeInfinity;
+
+        /// <summary>
+        /// Guitar Hero World Tour style activation: two different cymbals hit together.
+        /// </summary>
+        public override void Reset(bool keepCurrentButtons = false)
+        {
+            _lastCymbal = null;
+            _lastCymbalTime = double.NegativeInfinity;
+            base.Reset(keepCurrentButtons);
+        }
+
+        private void CheckCymbalActivation(double time)
+        {
+            if (Action is not (DrumsAction.YellowCymbal or DrumsAction.BlueCymbal or DrumsAction.GreenCymbal))
+            {
+                return;
+            }
+
+            if (_lastCymbal is not null && _lastCymbal != Action && time - _lastCymbalTime <= CYMBAL_ACTIVATION_WINDOW &&
+                CanStarPowerActivate && !BaseStats.IsStarPowerActive)
+            {
+                ActivateStarPower();
+                _lastCymbal = null;
+                return;
+            }
+
+            _lastCymbal = Action;
+            _lastCymbalTime = time;
         }
 
         private DrumsAction? ConvertMidiDrumsInput(EliteDrumsAction action, Instrument target)

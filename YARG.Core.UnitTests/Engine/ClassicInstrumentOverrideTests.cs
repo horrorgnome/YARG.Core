@@ -49,6 +49,19 @@ public class ClassicInstrumentOverrideTests
     }
 
     [Test]
+    public void Drums_CymbalActivationReachesEngine()
+    {
+        var preset = new EnginePreset.DrumsPreset { CymbalActivation = true, NoProCymbals = true }.Copy();
+        var parameters = preset.Create(Defaults, Solo, DrumsEngineParameters.DrumMode.ProFourLane);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(preset.NoProCymbals, Is.True);
+            Assert.That(parameters.CymbalActivation, Is.True);
+            Assert.That(new EnginePreset.DrumsPreset().Create(Defaults, Solo, DrumsEngineParameters.DrumMode.ProFourLane).CymbalActivation, Is.False);
+        }
+    }
+
+    [Test]
     public void Vocals_UseOverrides()
     {
         var preset = new EnginePreset.VocalsPreset

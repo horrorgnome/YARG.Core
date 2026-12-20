@@ -240,6 +240,12 @@ namespace YARG.Core.Game
             /// <summary>If set, replaces the default solo bonus star thresholds.</summary>
             public float[]? SoloBonusStarMultiplierThresholds = null;
 
+            /// <summary>Guitar Hero World Tour style: hit two cymbals together to activate star power, no drum fills.</summary>
+            public bool CymbalActivation = false;
+
+            /// <summary>Rock Band 1 and 2 style: cymbals are played as plain pads, even on a Pro Drums profile.</summary>
+            public bool NoProCymbals = false;
+
             public DrumsPreset Copy()
             {
                 return new DrumsPreset
@@ -251,6 +257,8 @@ namespace YARG.Core.Game
                     StarThresholdBasis = StarThresholdBasis,
                     StarMultiplierThresholds = (float[]?) StarMultiplierThresholds?.Clone(),
                     SoloBonusStarMultiplierThresholds = (float[]?) SoloBonusStarMultiplierThresholds?.Clone(),
+                    CymbalActivation = CymbalActivation,
+                    NoProCymbals = NoProCymbals,
                 };
             }
 
@@ -265,7 +273,8 @@ namespace YARG.Core.Game
                     mode,
                     NoStarPowerOverlap,
                     EnableLanes,
-                    StarThresholdBasis);
+                    StarThresholdBasis,
+                    CymbalActivation);
             }
         }
 

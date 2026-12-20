@@ -28,14 +28,22 @@ namespace YARG.Core.Engine.Drums
         // Whether or not we can earn more star power while its already active
         public readonly bool NoStarPowerOverlap;
 
+        /// <summary>
+        /// Guitar Hero World Tour style: star power is activated by hitting two cymbals at the same time,
+        /// instead of through drum fills. Not saved in replays.
+        /// </summary>
+        public readonly bool CymbalActivation;
+
         public DrumsEngineParameters(HitWindowSettings hitWindow, int maxMultiplier, float[] starMultiplierThresholds, float[] soloBonusStarMultiplierThresholds,
-            DrumMode mode, bool noStarPowerOverlap, bool enableLanes, StarThresholdBasis starThresholdBasis = StarThresholdBasis.FullComboScore)
+            DrumMode mode, bool noStarPowerOverlap, bool enableLanes, StarThresholdBasis starThresholdBasis = StarThresholdBasis.FullComboScore,
+            bool cymbalActivation = false)
             : base(hitWindow, maxMultiplier, 0, 0, starMultiplierThresholds, soloBonusStarMultiplierThresholds, enableLanes, starThresholdBasis)
         {
             Mode = mode;
             VelocityThreshold = 0.35f;
             SituationalVelocityWindow = 1.5f;
             NoStarPowerOverlap = noStarPowerOverlap;
+            CymbalActivation = cymbalActivation;
         }
 
         public DrumsEngineParameters(ref FixedArrayStream stream, int version)
